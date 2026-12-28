@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate } from '../middleware/auth';
+import { viewCentraleId, viewTurbineId } from '../lib/scope';
 
 const router = Router();
 router.use(authenticate);
@@ -13,10 +14,14 @@ router.get('/', async (req, res) => {
     }
 
     const jour = new Date(date + 'T00:00:00.000Z');
+    const centraleId = (await viewCentraleId(req)) ?? '00000000-0000-0000-0000-000000000000';
+    const turbineId = viewTurbineId(req);
+    const parTurbine = turbineId ? { turbine_id: turbineId } : {};
 
-    const journee = await prisma.journee.findUnique({
-      where: { jour },
+    const journeeBrute = await prisma.journee.findUnique({
+      where: { centrale_id_jour: { centrale_id: centraleId, jour } },
       include: {
+        centrale: { select: { id: true, nom: true, code: true } },
         postes: {
           include: {
             chefQuart:  { select: { nom: true, prenom: true, matricule: true } },
@@ -26,8 +31,9 @@ router.get('/', async (req, res) => {
           },
           orderBy: { tranche: 'asc' },
         },
-        compteurs: true,
+        compteurs: { where: parTurbine },
         releves_bloc: {
+          where: parTurbine,
           include: {
             generateur:  true,
             vibrations:  true,
@@ -37,8 +43,10 @@ router.get('/', async (req, res) => {
           orderBy: { heure_releve: 'asc' },
         },
         manouvres: {
+          where: turbineId ? { OR: [{ turbine_id: turbineId }, { turbine_id: null }] } : {},
           include: {
             saiseur: { select: { nom: true, prenom: true, matricule: true } },
+            turbine: { select: { id: true, nom: true } },
           },
           orderBy: { heure_manouvre: 'asc' },
         },
@@ -54,8 +62,11 @@ router.get('/', async (req, res) => {
       },
     });
 
+    const journee = journeeBrute ? { ...journeeBrute, compteurs: journeeBrute.compteurs[0] ?? null } : null;
+
     const defauts = await prisma.materielDefectueux.findMany({
       where: {
+        centrale_id: centraleId,
         date_declaration: { lte: new Date(date) },
         OR: [
           { date_cloture: null },

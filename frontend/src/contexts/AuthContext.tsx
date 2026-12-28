@@ -22,6 +22,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const storedUser = localStorage.getItem('pomia_user');
     if (storedUser && token) {
       setUser(JSON.parse(storedUser));
+      // Rôle et centrale peuvent avoir été changés par l'administrateur depuis la connexion.
+      authApi.me().then((fresh: User) => {
+        setUser(fresh);
+        localStorage.setItem('pomia_user', JSON.stringify(fresh));
+      }).catch(() => {});
     }
     setIsLoading(false);
   }, [token]);

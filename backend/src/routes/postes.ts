@@ -1,9 +1,12 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
+import { guardWrites, centraleOfJournee, centraleViaJournee } from '../lib/scope';
 
 const router = Router();
 router.use(authenticate);
+router.use(guardWrites(async (req, [id]) =>
+  id ? centraleViaJournee((x) => prisma.poste.findUnique({ where: { id: x }, select: { journee_id: true } }), id) : centraleOfJournee(req.body?.journee_id)));
 
 router.get('/journee/:journeeId', async (req, res) => {
   try {

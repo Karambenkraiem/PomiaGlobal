@@ -15,7 +15,10 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ error: 'Matricule et mot de passe requis' });
     }
 
-    const user = await prisma.utilisateur.findUnique({ where: { matricule } });
+    const user = await prisma.utilisateur.findUnique({
+      where: { matricule },
+      include: { centrale: { select: { id: true, nom: true, code: true } } },
+    });
     if (!user || !user.actif) {
       return res.status(401).json({ error: 'Identifiants incorrects' });
     }
@@ -33,7 +36,10 @@ router.post('/login', async (req, res) => {
 
     res.json({
       token,
-      user: { id: user.id, nom: user.nom, prenom: user.prenom, matricule: user.matricule, role: user.role },
+      user: {
+        id: user.id, nom: user.nom, prenom: user.prenom, matricule: user.matricule, role: user.role,
+        centrale_id: user.centrale_id, centrale: user.centrale,
+      },
     });
   } catch (err) {
     res.status(500).json({ error: 'Erreur serveur' });
@@ -47,7 +53,7 @@ router.get('/demo-users', async (_req, res) => {
   try {
     const users = await prisma.utilisateur.findMany({
       where: { actif: true },
-      select: { matricule: true, nom: true, prenom: true, role: true },
+      select: { matricule: true, nom: true, prenom: true, role: true, centrale: { select: { nom: true } } },
       orderBy: [{ role: 'asc' }, { nom: 'asc' }],
     });
     res.json(users);
@@ -69,7 +75,10 @@ router.get('/me', authenticate, async (req, res) => {
   try {
     const user = await prisma.utilisateur.findUnique({
       where: { id: req.user!.userId },
-      select: { id: true, nom: true, prenom: true, matricule: true, role: true, actif: true },
+      select: {
+        id: true, nom: true, prenom: true, matricule: true, role: true, actif: true,
+        centrale_id: true, centrale: { select: { id: true, nom: true, code: true } },
+      },
     });
     if (!user) return res.status(404).json({ error: 'Utilisateur non trouvé' });
     res.json(user);

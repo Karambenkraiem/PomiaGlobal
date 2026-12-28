@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { essaisApi, journeesApi } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useCentrale } from '../contexts/CentraleContext';
 import { useSelectedDate } from '../contexts/SelectedDateContext';
 import PageHeader from '../components/PageHeader';
 import DateInput from '../components/DateInput';
@@ -41,9 +42,11 @@ function StatutBadge({ statut }: { statut: EssaiInstanceT['statut'] }) {
 
 export default function Essai() {
   const { user } = useAuth();
-  const canFill = ['operateur', 'chef_bloc', 'chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '');
-  const canAnnuler = ['chef_quart', 'admin'].includes(user?.role ?? '');
-  const canUnlock = ['chef_exploitation', 'admin'].includes(user?.role ?? '');
+  // Saisie et modification réservées à la centrale de l'agent (lecture seule ailleurs).
+  const { canEdit: canEditCentrale } = useCentrale();
+  const canFill = ['operateur', 'chef_bloc', 'chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '') && canEditCentrale;
+  const canAnnuler = ['chef_quart', 'admin'].includes(user?.role ?? '') && canEditCentrale;
+  const canUnlock = ['chef_exploitation', 'admin'].includes(user?.role ?? '') && canEditCentrale;
   const qc = useQueryClient();
   const { toasts, show: showToast, dismiss } = useToast();
   const { selectedDate, setSelectedDate } = useSelectedDate();

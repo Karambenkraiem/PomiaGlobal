@@ -1,18 +1,18 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { usersApi, authApi } from '../../lib/api';
+import { usersApi, authApi, centralesApi } from '../../lib/api';
 import PageHeader from '../../components/PageHeader';
 import Modal from '../../components/Modal';
 import { Plus, Pencil, UserX, ChevronUp, ChevronDown, ChevronsUpDown, ToggleLeft, ToggleRight } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { ROLE_LABELS } from '../../types';
-import type { User, Role } from '../../types';
+import type { User, Role, Centrale } from '../../types';
 
 const ROLES: Role[] = ['operateur', 'chef_bloc', 'chef_quart', 'chef_exploitation', 'chef_centrale', 'chef_maintenance', 'directeur', 'guest', 'statistique', 'md_center_assistant', 'admin'];
 const ROLE_ORDER: Record<Role, number> = { operateur: 0, chef_bloc: 1, chef_quart: 2, chef_exploitation: 3, chef_centrale: 4, chef_maintenance: 5, directeur: 6, guest: 7, statistique: 8, md_center_assistant: 9, admin: 10 };
 const EMPTY_FORM = { role: 'operateur' as Role };
 
-type SortCol = 'nom' | 'matricule' | 'role' | 'actif';
+type SortCol = 'nom' | 'matricule' | 'role' | 'centrale' | 'actif';
 
 export default function Users() {
   const qc = useQueryClient();
@@ -25,6 +25,7 @@ export default function Users() {
   const [sort, setSort] = useState<{ col: SortCol; dir: 'asc' | 'desc' }>({ col: 'nom', dir: 'asc' });
 
   const { data: users, isLoading } = useQuery({ queryKey: ['users'], queryFn: usersApi.list });
+  const { data: centrales = [] } = useQuery<Centrale[]>({ queryKey: ['centrales', 'tous'], queryFn: () => centralesApi.list(true) });
 
   const sortedUsers = useMemo(() => {
     if (!users) return [];
@@ -33,6 +34,7 @@ export default function Users() {
       if (sort.col === 'nom') cmp = `${a.nom} ${a.prenom}`.localeCompare(`${b.nom} ${b.prenom}`, 'fr');
       else if (sort.col === 'matricule') cmp = a.matricule.localeCompare(b.matricule, 'fr');
       else if (sort.col === 'role') cmp = ROLE_ORDER[a.role] - ROLE_ORDER[b.role];
+      else if (sort.col === 'centrale') cmp = (a.centrale?.nom ?? '').localeCompare(b.centrale?.nom ?? '', 'fr');
       else if (sort.col === 'actif') cmp = (b.actif ? 1 : 0) - (a.actif ? 1 : 0);
       return sort.dir === 'asc' ? cmp : -cmp;
     });
@@ -77,7 +79,7 @@ export default function Users() {
 
   function openEdit(u: User) {
     setEditUser(u);
-    setForm({ nom: u.nom, prenom: u.prenom, role: u.role, actif: u.actif });
+    setForm({ nom: u.nom, prenom: u.prenom, role: u.role, actif: u.actif, centrale_id: u.centrale_id ?? '' });
     setShowModal(true);
   }
 
@@ -131,7 +133,7 @@ export default function Users() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-slate-700">
-                {([['matricule', 'Matricule'], ['nom', 'Nom Prénom'], ['role', 'Rôle'], ['actif', 'Statut']] as [SortCol, string][]).map(([col, lbl]) => (
+                {([['matricule', 'Matricule'], ['nom', 'Nom Prénom'], ['role', 'Rôle'], ['centrale', 'Centrale'], ['actif', 'Statut']] as [SortCol, string][]).map(([col, lbl]) => (
                   <th key={col} onClick={() => toggleSort(col)}
                     className="px-4 py-3 text-left text-xs text-slate-400 font-medium cursor-pointer hover:text-white select-none whitespace-nowrap">
                     {lbl}<SortIcon col={col} />
@@ -141,13 +143,18 @@ export default function Users() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
-              {isLoading && <tr><td colSpan={5} className="px-4 py-6 text-center text-slate-500">Chargement...</td></tr>}
+              {isLoading && <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-500">Chargement...</td></tr>}
               {sortedUsers.map((u: User) => (
                 <tr key={u.id} className="hover:bg-slate-800/50 transition-colors">
                   <td className="px-4 py-3 font-mono text-xs text-amber-400">{u.matricule}</td>
                   <td className="px-4 py-3 text-slate-200">{u.prenom} {u.nom}</td>
                   <td className="px-4 py-3">
                     <span className={`text-xs px-2 py-0.5 rounded-full ${ROLE_COLORS[u.role]}`}>{ROLE_LABELS[u.role]}</span>
+                  </td>
+                  <td className="px-4 py-3 text-xs">
+                    {u.centrale
+                      ? <span className="text-slate-300">{u.centrale.nom}</span>
+                      : <span className="text-slate-500 italic">{u.role === 'admin' ? 'Tout le parc' : 'Aucune (lecture seule)'}</span>}
                   </td>
                   <td className="px-4 py-3">
                     <span className={`text-xs px-2 py-0.5 rounded-full ${u.actif ? 'bg-green-400/10 text-green-400' : 'bg-red-400/10 text-red-400'}`}>
@@ -197,6 +204,17 @@ export default function Users() {
               className="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-amber-500">
               {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
             </select>
+          </div>
+          <div>
+            <label className="block text-sm text-slate-400 mb-1">Centrale de rattachement</label>
+            <select value={form.centrale_id ?? ''} onChange={(e) => setForm({ ...form, centrale_id: e.target.value })}
+              className="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-amber-500">
+              <option value="">{form.role === 'admin' ? 'Aucune — tout le parc' : 'Aucune — lecture seule partout'}</option>
+              {centrales.map((c) => <option key={c.id} value={c.id}>{c.nom}{c.actif === false ? ' (inactive)' : ''}</option>)}
+            </select>
+            <p className="text-xs text-slate-500 mt-1">
+              L'agent consulte toutes les centrales, mais ne saisit et ne modifie que dans la sienne.
+            </p>
           </div>
           <div>
             <label className="block text-sm text-slate-400 mb-1">{editUser ? 'Nouveau mot de passe (laisser vide pour ne pas changer)' : 'Mot de passe *'}</label>

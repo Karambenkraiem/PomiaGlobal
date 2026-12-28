@@ -21,28 +21,35 @@ async function createAutoReleve() {
 
     const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const today = new Date(dateStr + 'T00:00:00.000Z');
-    const journee = await prisma.journee.findUnique({ where: { jour: today } });
-    if (!journee) return;
-
-    const poste = await prisma.poste.findUnique({
-      where: { journee_id_tranche: { journee_id: journee.id, tranche } },
-    });
-    if (!poste) return;
-
     const heureReleve = new Date(`${dateStr}T${hour.toString().padStart(2, '0')}:00:00`);
     const start = new Date(heureReleve);
     const end = new Date(heureReleve.getTime() + 60_000);
 
-    const existing = await prisma.relevesOperateur.findFirst({
-      where: { journee_id: journee.id, heure_releve: { gte: start, lt: end } },
+    // Chaque centrale a sa journée et ses postes ; un relevé opérateur par turbine active.
+    const journees = await prisma.journee.findMany({
+      where: { jour: today, centrale_id: { not: null } },
+      include: { centrale: { include: { turbines: { where: { actif: true }, select: { id: true } } } } },
     });
-    if (existing) return;
+    let crees = 0;
+    for (const journee of journees) {
+      const poste = await prisma.poste.findUnique({
+        where: { journee_id_tranche: { journee_id: journee.id, tranche } },
+      });
+      if (!poste) continue;
+      for (const turbine of journee.centrale?.turbines ?? []) {
+        const existing = await prisma.relevesOperateur.findFirst({
+          where: { journee_id: journee.id, turbine_id: turbine.id, heure_releve: { gte: start, lt: end } },
+        });
+        if (existing) continue;
+        await prisma.relevesOperateur.create({
+          data: { journee_id: journee.id, poste_id: poste.id, turbine_id: turbine.id, heure_releve: heureReleve },
+        });
+        crees++;
+      }
+    }
+    if (!crees) return;
 
-    await prisma.relevesOperateur.create({
-      data: { journee_id: journee.id, poste_id: poste.id, heure_releve: heureReleve },
-    });
-
-    console.log(`[CRON] Relevé opérateur initialisé — ${hour.toString().padStart(2, '0')}h00`);
+    console.log(`[CRON] ${crees} relevé(s) opérateur initialisé(s) — ${hour.toString().padStart(2, '0')}h00`);
   } catch (err) {
     console.error('[CRON] Erreur création relevé auto:', err);
   }

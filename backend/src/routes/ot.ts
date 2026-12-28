@@ -1,9 +1,18 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate } from '../middleware/auth';
+import { guardWrites, centraleOfJournee, centraleViaJournee, viewCentraleId } from '../lib/scope';
 
 const router = Router();
 router.use(authenticate);
+router.use(guardWrites(async (req, [a, b]) => {
+  if (a === 'ds') {
+    const id = b;
+    return id ? centraleViaJournee((x) => prisma.demandeService.findUnique({ where: { id: x }, select: { journee_id: true } }), id) : centraleOfJournee(req.body?.journee_id);
+  }
+  const id = a;
+  return id ? centraleViaJournee((x) => prisma.ordreTravaux.findUnique({ where: { id: x }, select: { journee_id: true } }), id) : centraleOfJournee(req.body?.journee_id);
+}));
 
 router.get('/journee/:journeeId', async (req, res) => {
   try {
@@ -19,7 +28,9 @@ router.get('/journee/:journeeId', async (req, res) => {
 
 router.get('/', async (req, res) => {
   try {
+    const centraleId = await viewCentraleId(req);
     const ots = await prisma.ordreTravaux.findMany({
+      where: { journee: { centrale_id: centraleId ?? undefined } },
       include: { journee: { select: { jour: true } } },
       orderBy: { cree_le: 'desc' },
       take: 100,

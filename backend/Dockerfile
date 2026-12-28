@@ -31,5 +31,6 @@ EXPOSE 3001
 
 # Synchronise le schéma (nouvelles tables/colonnes) avant de démarrer. Sans
 # --accept-data-loss : un changement destructif est refusé, et le serveur
-# démarre quand même sur le schéma existant.
-CMD ["sh", "-c", "npx prisma db push --skip-generate; node dist/index.js"]
+# démarre quand même sur le schéma existant. pre-push.sql prépare au préalable,
+# sans rien supprimer, les index uniques du multi-centrales (voir ce fichier).
+CMD ["sh", "-c", "npx prisma db execute --file prisma/pre-push.sql --schema prisma/schema.prisma; npx prisma db push --skip-generate; node dist/index.js"]

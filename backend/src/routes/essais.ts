@@ -1,9 +1,25 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
+import {
+  guardWrites, centraleOfJournee, viewCentraleId, assertWrite, sendError, HttpError, isUuid, todayUtcMidnight,
+} from '../lib/scope';
 
 const router = Router();
 router.use(authenticate);
+
+// Essais paramétrés par centrale ; exécution dans la journée de la centrale.
+router.use(guardWrites(async (req, [a, b]) => {
+  if (a === 'instance') {
+    if (!isUuid(b)) return null;
+    const inst = await prisma.essaiInstance.findUnique({ where: { id: b }, select: { journee_id: true } });
+    return inst ? centraleOfJournee(inst.journee_id) : null;
+  }
+  if (!a) return undefined; // création : contrôlée dans la route
+  if (!isUuid(a)) return null;
+  const cfg = await prisma.essaiConfig.findUnique({ where: { id: a }, select: { centrale_id: true } });
+  return cfg ? cfg.centrale_id : null;
+}));
 
 const INTERVALLE_JOURS: Record<string, number> = {
   journalier: 1,
@@ -18,8 +34,8 @@ function toUtcMidnight(d: Date) {
 }
 
 /** Crée les instances des essais dus pour cette journée (appelé à la création de la journée). */
-export async function triggerDueEssais(journeeId: string, jourDate: Date) {
-  const configs = await prisma.essaiConfig.findMany({ where: { actif: true } });
+export async function triggerDueEssais(journeeId: string, jourDate: Date, centraleId: string) {
+  const configs = await prisma.essaiConfig.findMany({ where: { actif: true, centrale_id: centraleId } });
   const jourMidnight = toUtcMidnight(jourDate);
 
   for (const c of configs) {
@@ -42,19 +58,20 @@ export async function triggerDueEssais(journeeId: string, jourDate: Date) {
 
 /** Rattrapage : si la journée du jour existe déjà, vérifie si cet essai y est dû
  *  (sinon il faudrait attendre la création de la journée suivante pour le voir apparaître). */
-async function triggerForTodayIfJourneeExists() {
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const today = new Date(todayStr + 'T00:00:00.000Z');
-  const journee = await prisma.journee.findUnique({ where: { jour: today } });
-  if (journee) await triggerDueEssais(journee.id, today);
+async function triggerForTodayIfJourneeExists(centraleId: string | null) {
+  if (!centraleId) return;
+  const today = todayUtcMidnight();
+  const journee = await prisma.journee.findUnique({ where: { centrale_id_jour: { centrale_id: centraleId, jour: today } } });
+  if (journee) await triggerDueEssais(journee.id, today, centraleId);
 }
 
 // ===== Paramétrage des essais (chef d'exploitation / admin) =====
 
-router.get('/', async (_req, res) => {
+router.get('/', async (req, res) => {
   try {
+    const centraleId = await viewCentraleId(req);
     const essais = await prisma.essaiConfig.findMany({
+      where: { centrale_id: centraleId ?? undefined },
       include: { releves: { orderBy: { ordre: 'asc' } } },
       orderBy: { nom: 'asc' },
     });
@@ -68,8 +85,12 @@ router.post('/', requireRole('chef_exploitation', 'admin'), async (req, res) => 
   try {
     const { nom, frequence, actif, releves, jours_semaine } = req.body;
     if (!nom || !frequence) return res.status(400).json({ error: 'Nom et fréquence requis' });
+    const centraleId = await viewCentraleId(req);
+    if (!centraleId) throw new HttpError(400, 'Centrale requise');
+    assertWrite(req, centraleId);
     const essai = await prisma.essaiConfig.create({
       data: {
+        centrale_id: centraleId,
         nom,
         frequence,
         actif: actif ?? true,
@@ -86,10 +107,10 @@ router.post('/', requireRole('chef_exploitation', 'admin'), async (req, res) => 
       },
       include: { releves: { orderBy: { ordre: 'asc' } } },
     });
-    if (essai.actif) await triggerForTodayIfJourneeExists().catch(() => {});
+    if (essai.actif) await triggerForTodayIfJourneeExists(centraleId).catch(() => {});
     res.status(201).json(essai);
-  } catch {
-    res.status(500).json({ error: 'Erreur serveur' });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 
@@ -128,7 +149,7 @@ router.put('/:id', requireRole('chef_exploitation', 'admin'), async (req, res) =
         include: { releves: { orderBy: { ordre: 'asc' } } },
       });
     });
-    if (essai?.actif) await triggerForTodayIfJourneeExists().catch(() => {});
+    if (essai?.actif) await triggerForTodayIfJourneeExists(essai.centrale_id).catch(() => {});
     res.json(essai);
   } catch {
     res.status(500).json({ error: 'Erreur serveur' });
@@ -147,9 +168,11 @@ router.delete('/:id', requireRole('chef_exploitation', 'admin'), async (req, res
 // ===== Exécution des essais (journalier) =====
 
 /** Dates (yyyy-MM-dd) ayant au moins un essai — pour marquer le calendrier. */
-router.get('/dates', async (_req, res) => {
+router.get('/dates', async (req, res) => {
   try {
+    const centraleId = await viewCentraleId(req);
     const instances = await prisma.essaiInstance.findMany({
+      where: { journee: { centrale_id: centraleId ?? undefined } },
       select: { journee: { select: { jour: true } } },
       distinct: ['journee_id'],
     });

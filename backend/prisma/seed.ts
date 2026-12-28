@@ -46,14 +46,33 @@ async function main() {
   }
   console.log(`Seuils d'alarme: ${SEUILS_ALARME.length} vérifiés/créés.`);
 
+  // Les personas de démonstration appartiennent à La Goulette (une turbine, TG1).
+  const goulette = await prisma.centrale.upsert({
+    where: { code: 'GOU' },
+    update: {},
+    create: { nom: 'La Goulette', code: 'GOU' },
+  });
+  await prisma.turbine.upsert({
+    where: { centrale_id_code: { centrale_id: goulette.id, code: 'TG1' } },
+    update: {},
+    create: { centrale_id: goulette.id, nom: 'TG1', code: 'TG1', ordre: 0 },
+  });
+
   const hash = await bcrypt.hash(DEFAULT_PASSWORD, 10);
   for (const u of UTILISATEURS) {
+    // L'administrateur n'a pas de centrale : il gère tout le parc.
+    const centrale_id = u.role === 'admin' ? null : goulette.id;
     await prisma.utilisateur.upsert({
       where: { matricule: u.matricule },
       update: { nom: u.nom, prenom: u.prenom, role: u.role as any, mot_de_passe_hash: hash, modifie_le: new Date() },
-      create: { ...u, role: u.role as any, mot_de_passe_hash: hash },
+      create: { ...u, role: u.role as any, mot_de_passe_hash: hash, centrale_id },
     });
   }
+  // Rattache à La Goulette les personas encore sans centrale (sans toucher un choix fait par l'administrateur).
+  await prisma.utilisateur.updateMany({
+    where: { matricule: { in: UTILISATEURS.filter((u) => u.role !== 'admin').map((u) => u.matricule) }, centrale_id: null },
+    data: { centrale_id: goulette.id },
+  });
   console.log(`Utilisateurs: ${UTILISATEURS.length} créés/mis à jour. Mot de passe réinitialisé à: ${DEFAULT_PASSWORD}`);
 
   // Compte invité à accès rapide — toujours disponible, matricule/mot de passe fixes (00000/00000).

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { consignesApi } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useCentrale } from '../contexts/CentraleContext';
 import PageHeader from '../components/PageHeader';
 import { Trash2, Pencil, Check, X as XIcon, RotateCcw } from 'lucide-react';
 import { format } from 'date-fns';
@@ -11,7 +12,9 @@ const EDIT_ROLES = ['chef_exploitation', 'chef_quart', 'admin'];
 
 export default function Consignes() {
   const { user } = useAuth();
-  const canEdit = EDIT_ROLES.includes(user?.role ?? '');
+  // Saisie et modification réservées à la centrale de l'agent (lecture seule ailleurs).
+  const { canEdit: canEditCentrale } = useCentrale();
+  const canEdit = EDIT_ROLES.includes(user?.role ?? '') && canEditCentrale;
   const qc = useQueryClient();
   const [texte, setTexte] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);

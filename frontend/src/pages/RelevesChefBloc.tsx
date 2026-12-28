@@ -11,6 +11,7 @@ import { fr } from 'date-fns/locale';
 import type { Poste } from '../types';
 import { TRANCHE_LABELS } from '../types';
 import { useAuth } from '../contexts/AuthContext';
+import { useCentrale } from '../contexts/CentraleContext';
 import { useSelectedDate } from '../contexts/SelectedDateContext';
 import { tunisLocalToISOString, formatTunisHM, getTunisHour, formatTunisDateTimeLocal } from '../lib/tz';
 
@@ -138,11 +139,13 @@ const EMPTY = (date: string, hour?: number, posteId?: string): any => ({
 
 export default function RelevesChefBloc() {
   const { user } = useAuth();
+  // Saisie et modification réservées à la centrale de l'agent (lecture seule ailleurs).
+  const { canEdit: canEditCentrale } = useCentrale();
   const { toasts, show: showToast, dismiss } = useToast();
   const isChefBloc = user?.role === 'chef_bloc';
-  const canCreate = ['chef_bloc', 'admin', 'chef_exploitation'].includes(user?.role ?? '');
-  const canDelete = ['admin', 'chef_exploitation'].includes(user?.role ?? '');
-  const canUnlock = ['chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '');
+  const canCreate = ['chef_bloc', 'admin', 'chef_exploitation'].includes(user?.role ?? '') && canEditCentrale;
+  const canDelete = ['admin', 'chef_exploitation'].includes(user?.role ?? '') && canEditCentrale;
+  const canUnlock = ['chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '') && canEditCentrale;
   const qc = useQueryClient();
   const [searchParams] = useSearchParams();
   const { selectedDate, setSelectedDate } = useSelectedDate();

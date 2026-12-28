@@ -11,6 +11,7 @@ import { fr } from 'date-fns/locale';
 import { STATUT_JOURNEE_LABELS, TRANCHE_LABELS } from '../types';
 import type { TrancheHoraire } from '../types';
 import { useAuth } from '../contexts/AuthContext';
+import { useCentrale } from '../contexts/CentraleContext';
 import { useSelectedDate } from '../contexts/SelectedDateContext';
 import { useToast, ToastContainer } from '../components/Toast';
 
@@ -25,6 +26,8 @@ const TRANCHE_TIMES: Record<TrancheHoraire, { debut: string; fin: string }> = {
 
 export default function Journee() {
   const { user } = useAuth();
+  // Saisie et modification réservées à la centrale de l'agent (lecture seule ailleurs).
+  const { canEdit: canEditCentrale } = useCentrale();
   const { toasts, show: showToast, dismiss } = useToast();
   const qc = useQueryClient();
   const { selectedDate, setSelectedDate } = useSelectedDate();
@@ -69,7 +72,7 @@ export default function Journee() {
     },
   });
 
-  const canValiderQuart = ['chef_quart', 'chef_exploitation', 'admin'].includes(user?.role || '');
+  const canValiderQuart = ['chef_quart', 'chef_exploitation', 'admin'].includes(user?.role || '') && canEditCentrale;
 
   const cpt = journeeDetail?.compteurs;
   const REQUIS_OP = [
@@ -104,8 +107,8 @@ export default function Journee() {
     ...(manquantsOp.length   ? [`Opérateur : ${manquantsOp.map(f => LABELS[f]).join(', ')}`]   : []),
     ...(manquantsBloc.length ? [`Chef Bloc : ${manquantsBloc.map(f => LABELS[f]).join(', ')}`] : []),
   ].join('\n');
-  const canManageJournee = ['chef_quart', 'chef_exploitation', 'admin'].includes(user?.role || '');
-  const canEditPoste = ['chef_quart', 'admin'].includes(user?.role || '');
+  const canManageJournee = ['chef_quart', 'chef_exploitation', 'admin'].includes(user?.role || '') && canEditCentrale;
+  const canEditPoste = ['chef_quart', 'admin'].includes(user?.role || '') && canEditCentrale;
 
   function openAddPoste() {
     setEditingPoste(null);

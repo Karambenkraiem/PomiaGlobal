@@ -2,6 +2,7 @@ import { useState, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { otApi, journeesApi } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useCentrale } from '../contexts/CentraleContext';
 import { useSelectedDate } from '../contexts/SelectedDateContext';
 import PageHeader from '../components/PageHeader';
 import DateInput from '../components/DateInput';
@@ -22,7 +23,9 @@ const EMPTY_ROW: RowState = { numero_ot: '', kks_equipement: '', description: ''
 
 export default function OrdresTravaux() {
   const { user } = useAuth();
-  const canEdit = ['chef_bloc', 'chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '');
+  // Saisie et modification réservées à la centrale de l'agent (lecture seule ailleurs).
+  const { canEdit: canEditCentrale } = useCentrale();
+  const canEdit = ['chef_bloc', 'chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '') && canEditCentrale;
   const qc = useQueryClient();
   const { selectedDate, setSelectedDate } = useSelectedDate();
   const [activeTab, setActiveTab] = useState<TabType>('curatif');

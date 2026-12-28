@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import Sidebar from './Sidebar';
 import ChatWidget from './ChatWidget';
+import CentraleSelector from './CentraleSelector';
 
 export default function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -39,8 +40,12 @@ export default function Layout() {
           </button>
           <div className="flex items-center gap-2">
             <img src="/logo.png" alt="" className="w-7 h-7 object-contain" />
-            <span className="text-white font-semibold text-sm">POMIA</span>
+            <span className="text-white font-semibold text-sm">PomiaGlobal</span>
           </div>
+        </div>
+        {/* Centrale / turbine consultées */}
+        <div className="flex items-center px-4 py-2 bg-slate-900/80 border-b border-slate-800 sticky top-[52px] md:top-0 z-10 backdrop-blur print:hidden">
+          <CentraleSelector />
         </div>
         <Outlet />
       </main>

@@ -1,14 +1,21 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
+import { guardWrites, viewCentraleId, assertWrite, sendError, HttpError, isUuid } from '../lib/scope';
 
 const router = Router();
 router.use(authenticate);
+router.use(guardWrites(async (_req, [id]) => {
+  if (!id || id === 'seuils') return undefined; // création contrôlée dans la route ; seuils : admin
+  if (!isUuid(id)) return null;
+  const d = await prisma.materielDefectueux.findUnique({ where: { id }, select: { centrale_id: true } });
+  return d ? d.centrale_id : null;
+}));
 
 router.get('/', async (req, res) => {
   try {
     const { actif, zone } = req.query;
-    const where: any = {};
+    const where: any = { centrale_id: (await viewCentraleId(req)) ?? undefined };
     if (actif === 'true') where.date_cloture = null;
     if (actif === 'false') where.date_cloture = { not: null };
     if (zone) where.zone = zone;
@@ -28,8 +35,12 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => {
   try {
     const { kks_equipement, description, zone, date_declaration, commentaires } = req.body;
+    const centraleId = await viewCentraleId(req);
+    if (!centraleId) throw new HttpError(400, 'Centrale requise');
+    assertWrite(req, centraleId);
     const defaut = await prisma.materielDefectueux.create({
       data: {
+        centrale_id: centraleId,
         kks_equipement,
         description,
         zone,
@@ -40,8 +51,8 @@ router.post('/', async (req, res) => {
       },
     });
     res.status(201).json(defaut);
-  } catch {
-    res.status(500).json({ error: 'Erreur serveur' });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 

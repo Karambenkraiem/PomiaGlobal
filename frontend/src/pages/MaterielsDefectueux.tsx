@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { defautsApi } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useCentrale } from '../contexts/CentraleContext';
 import PageHeader from '../components/PageHeader';
 import { Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
@@ -40,8 +41,10 @@ function fmtDate(val: string | null | undefined) {
 
 export default function MaterielsDefectueux() {
   const { user } = useAuth();
-  const canEditFields = ['chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '');
-  const canEditCommentaires = ['chef_quart', 'chef_exploitation', 'admin', 'chef_maintenance'].includes(user?.role ?? '');
+  // Saisie et modification réservées à la centrale de l'agent (lecture seule ailleurs).
+  const { canEdit: canEditCentrale } = useCentrale();
+  const canEditFields = ['chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '') && canEditCentrale;
+  const canEditCommentaires = ['chef_quart', 'chef_exploitation', 'admin', 'chef_maintenance'].includes(user?.role ?? '') && canEditCentrale;
   const canEdit = canEditCommentaires;
   const qc = useQueryClient();
 

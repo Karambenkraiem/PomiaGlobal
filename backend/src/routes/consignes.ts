@@ -1,16 +1,24 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
+import { guardWrites, viewCentraleId, assertWrite, sendError, HttpError, isUuid } from '../lib/scope';
 
 const router = Router();
 const VIEW_ROLES = ['operateur', 'chef_bloc', 'chef_quart', 'chef_exploitation', 'chef_centrale', 'admin'];
 const EDIT_ROLES = ['chef_exploitation', 'chef_quart', 'admin'];
 
 router.use(authenticate);
+router.use(guardWrites(async (_req, [id]) => {
+  if (!id) return undefined; // création contrôlée dans la route
+  if (!isUuid(id)) return null;
+  const c = await prisma.consigne.findUnique({ where: { id }, select: { centrale_id: true } });
+  return c ? c.centrale_id : null;
+}));
 
-router.get('/', requireRole(...VIEW_ROLES), async (_req, res) => {
+router.get('/', requireRole(...VIEW_ROLES), async (req, res) => {
   try {
     const consignes = await prisma.consigne.findMany({
+      where: { centrale_id: (await viewCentraleId(req)) ?? undefined },
       include: { auteur: { select: { nom: true, prenom: true } } },
       orderBy: { date: 'desc' },
     });
@@ -24,13 +32,16 @@ router.post('/', requireRole(...EDIT_ROLES), async (req, res) => {
   try {
     const { texte } = req.body;
     if (!texte?.trim()) return res.status(400).json({ error: 'Texte requis' });
+    const centraleId = await viewCentraleId(req);
+    if (!centraleId) throw new HttpError(400, 'Centrale requise');
+    assertWrite(req, centraleId);
     const consigne = await prisma.consigne.create({
-      data: { texte: texte.trim(), cree_par: req.user!.userId },
+      data: { texte: texte.trim(), cree_par: req.user!.userId, centrale_id: centraleId },
       include: { auteur: { select: { nom: true, prenom: true } } },
     });
     res.status(201).json(consigne);
-  } catch {
-    res.status(500).json({ error: 'Erreur serveur' });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 

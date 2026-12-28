@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate } from '../middleware/auth';
+import { viewCentraleId, viewTurbineId, sendError } from '../lib/scope';
 
 const router = Router();
 router.use(authenticate);
@@ -47,10 +48,13 @@ router.get('/', async (req, res) => {
       todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
     }
     const today = new Date(todayStr + 'T00:00:00.000Z');
+    const centraleId = (await viewCentraleId(req)) ?? '00000000-0000-0000-0000-000000000000';
+    const turbineId = viewTurbineId(req);
+    const scope = { journee: { centrale_id: centraleId }, ...(turbineId ? { turbine_id: turbineId } : {}) };
 
-    const [journeeAujourdhui, defautsActifs, otsEnCours, recentReleves] = await Promise.all([
+    const [journeeBrute, defautsActifs, otsEnCours, recentReleves] = await Promise.all([
       prisma.journee.findUnique({
-        where: { jour: today },
+        where: { centrale_id_jour: { centrale_id: centraleId, jour: today } },
         include: {
           postes: {
             include: {
@@ -64,9 +68,10 @@ router.get('/', async (req, res) => {
           _count: { select: { releves_bloc: true, manouvres: true, alarmes: true } },
         },
       }),
-      prisma.materielDefectueux.count({ where: { date_cloture: null } }),
-      prisma.ordreTravaux.count({ where: { etat: 'en_cours' } }),
+      prisma.materielDefectueux.count({ where: { date_cloture: null, centrale_id: centraleId } }),
+      prisma.ordreTravaux.count({ where: { etat: 'en_cours', journee: { centrale_id: centraleId } } }),
       prisma.relevesChefBloc.findMany({
+        where: scope,
         orderBy: { heure_releve: 'desc' },
         take: 10,
         include: {
@@ -85,6 +90,16 @@ router.get('/', async (req, res) => {
         },
       }),
     ]);
+
+    // Compteurs tenus par turbine : on ne renvoie que ceux de la turbine consultée.
+    const journeeAujourdhui = journeeBrute
+      ? {
+          ...journeeBrute,
+          compteurs: (turbineId
+            ? journeeBrute.compteurs.find((c) => c.turbine_id === turbineId)
+            : journeeBrute.compteurs[0]) ?? null,
+        }
+      : null;
 
     // Un relevé peut avoir des sections incomplètes (chef de bloc n'a pas
     // encore saisi une zone) : on prend, pour chaque mesure, la dernière
@@ -129,7 +144,7 @@ router.get('/', async (req, res) => {
     const endOfSunday = new Date(monday.getTime() + 7 * 24 * 3600 * 1000 - 1);
 
     const puissance7Jours = await prisma.relevesChefBloc.findMany({
-      where: { heure_releve: { gte: monday, lte: endOfSunday } },
+      where: { heure_releve: { gte: monday, lte: endOfSunday }, ...scope },
       select: {
         heure_releve: true,
         generateur: { select: { puissance_active_mw: true } },
@@ -143,7 +158,11 @@ router.get('/', async (req, res) => {
 
     const manouvresDuJour = journeeAujourdhui
       ? await prisma.manouvre.findMany({
-          where: { journee_id: journeeAujourdhui.id },
+          // Manœuvres de la turbine consultée, ou communes à toute la centrale.
+          where: {
+            journee_id: journeeAujourdhui.id,
+            ...(turbineId ? { OR: [{ turbine_id: turbineId }, { turbine_id: null }] } : {}),
+          },
           select: { heure_manouvre: true, description: true },
           orderBy: { heure_manouvre: 'asc' },
         })
@@ -167,8 +186,8 @@ router.get('/', async (req, res) => {
       incidentsAujourdhui,
       essaisAFaire: essaisAFaire.map((e) => ({ id: e.id, nom: e.essai.nom })),
     });
-  } catch {
-    res.status(500).json({ error: 'Erreur serveur' });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 

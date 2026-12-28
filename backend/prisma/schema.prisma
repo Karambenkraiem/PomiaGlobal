@@ -141,6 +141,49 @@ enum StatutDefaut {
   @@map("statut_defaut")
 }
 
+// ── Parc STEG : centrales et turbines ──
+// Chaque utilisateur appartient à une centrale : il consulte toutes les centrales
+// mais ne saisit / modifie que dans la sienne (l'administrateur, sans centrale,
+// a la main sur tout le parc).
+model Centrale {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nom        String   @unique @db.VarChar(100)
+  code       String   @unique @db.VarChar(20)
+  actif      Boolean  @default(true)
+  cree_le    DateTime @default(now()) @db.Timestamptz(6)
+  modifie_le DateTime @default(now()) @db.Timestamptz(6)
+
+  turbines     Turbine[]
+  utilisateurs Utilisateur[]
+  journees     Journee[]
+  defauts      MaterielDefectueux[]
+  essais       EssaiConfig[]
+  consignes    Consigne[]
+
+  @@map("centrales")
+}
+
+model Turbine {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  centrale_id String   @db.Uuid
+  nom         String   @db.VarChar(100)
+  code        String   @db.VarChar(20)
+  ordre       Int      @default(0)
+  actif       Boolean  @default(true)
+  cree_le     DateTime @default(now()) @db.Timestamptz(6)
+  modifie_le  DateTime @default(now()) @db.Timestamptz(6)
+
+  centrale     Centrale               @relation(fields: [centrale_id], references: [id])
+  releves_bloc RelevesChefBloc[]
+  releves_op   RelevesOperateur[]
+  compteurs    CompteursJournaliers[]
+  manouvres    Manouvre[]
+
+  @@unique([centrale_id, code])
+  @@unique([centrale_id, nom])
+  @@map("turbines")
+}
+
 model Utilisateur {
   id                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   nom               String          @db.VarChar(100)
@@ -149,8 +192,11 @@ model Utilisateur {
   role              RoleUtilisateur
   mot_de_passe_hash String          @db.Text
   actif             Boolean         @default(true)
+  centrale_id       String?         @db.Uuid
   cree_le           DateTime        @default(now()) @db.Timestamptz(6)
   modifie_le        DateTime        @default(now()) @db.Timestamptz(6)
+
+  centrale              Centrale?         @relation(fields: [centrale_id], references: [id])
 
   journeesValideesBloc  Journee[]         @relation("ValideBlocPar")
   journeesValideesQuart Journee[]         @relation("ValideQuartPar")
@@ -176,7 +222,8 @@ model Utilisateur {
 
 model Journee {
   id                    String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  jour                  DateTime      @unique @db.Date
+  centrale_id           String?       @db.Uuid
+  jour                  DateTime      @db.Date
   statut                StatutJournee @default(en_cours)
   consignes_permanentes String?       @db.Text
   valide_bloc_par       String?       @db.Uuid
@@ -186,18 +233,20 @@ model Journee {
   transmis_le           DateTime?     @db.Timestamptz(6)
   cree_le               DateTime      @default(now()) @db.Timestamptz(6)
 
+  centrale         Centrale?          @relation(fields: [centrale_id], references: [id])
   valideBlocUser   Utilisateur?       @relation("ValideBlocPar", fields: [valide_bloc_par], references: [id])
   valideQuartUser  Utilisateur?       @relation("ValideQuartPar", fields: [valide_quart_par], references: [id])
   postes           Poste[]
   releves_bloc     RelevesChefBloc[]
   releves_op       RelevesOperateur[]
-  compteurs        CompteursJournaliers?
+  compteurs        CompteursJournaliers[]
   manouvres        Manouvre[]
   alarmes          Alarme[]
   ordres_travaux   OrdreTravaux[]
   demandes_service DemandeService[]
   essais           EssaiInstance[]
 
+  @@unique([centrale_id, jour])
   @@map("journees")
 }
 
@@ -231,6 +280,7 @@ model RelevesChefBloc {
   id                        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   journee_id                String    @db.Uuid
   poste_id                  String?   @db.Uuid
+  turbine_id                String?   @db.Uuid
   saisi_par                 String    @db.Uuid
   heure_releve              DateTime  @db.Timestamptz(6)
   temp_ambiante_ctim        Decimal?  @db.Decimal(6, 2)
@@ -265,6 +315,7 @@ model RelevesChefBloc {
 
   journee     Journee              @relation(fields: [journee_id], references: [id], onDelete: Cascade)
   poste       Poste?               @relation(fields: [poste_id], references: [id])
+  turbine     Turbine?             @relation(fields: [turbine_id], references: [id])
   saiseur     Utilisateur          @relation(fields: [saisi_par], references: [id])
   generateur  RelevesGenerateur?
   huile       RelevesHuile?
@@ -272,7 +323,7 @@ model RelevesChefBloc {
   echappement RelevesEchappement?
   metal_blanc RelevesMetalBlanc?
 
-  @@unique([journee_id, heure_releve])
+  @@unique([journee_id, turbine_id, heure_releve])
   @@map("releves_chef_bloc")
 }
 
@@ -426,6 +477,7 @@ model RelevesOperateur {
   id                          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   journee_id                  String   @db.Uuid
   poste_id                    String?  @db.Uuid
+  turbine_id                  String?  @db.Uuid
   saisi_par                   String?  @db.Uuid
   heure_releve                DateTime @db.Timestamptz(6)
   choix_pompe                 String?  @db.VarChar(10)
@@ -488,15 +540,17 @@ model RelevesOperateur {
 
   journee Journee      @relation(fields: [journee_id], references: [id], onDelete: Cascade)
   poste   Poste?       @relation(fields: [poste_id], references: [id])
+  turbine Turbine?     @relation(fields: [turbine_id], references: [id])
   saiseur Utilisateur? @relation(fields: [saisi_par], references: [id])
 
-  @@unique([journee_id, heure_releve])
+  @@unique([journee_id, turbine_id, heure_releve])
   @@map("releves_operateur")
 }
 
 model CompteursJournaliers {
   id                   String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  journee_id           String          @unique @db.Uuid
+  journee_id           String          @db.Uuid
+  turbine_id           String?         @db.Uuid
   energie_active_00h   Decimal?        @db.Decimal(12, 3)
   energie_active_07h   Decimal?        @db.Decimal(12, 3)
   energie_active_18h   Decimal?        @db.Decimal(12, 3)
@@ -556,8 +610,10 @@ model CompteursJournaliers {
   aux_gre_decouplage   Decimal?        @db.Decimal(12, 3)
   cree_le              DateTime        @default(now()) @db.Timestamptz(6)
 
-  journee Journee @relation(fields: [journee_id], references: [id], onDelete: Cascade)
+  journee Journee  @relation(fields: [journee_id], references: [id], onDelete: Cascade)
+  turbine Turbine? @relation(fields: [turbine_id], references: [id])
 
+  @@unique([journee_id, turbine_id])
   @@map("compteurs_journaliers")
 }
 
@@ -565,6 +621,7 @@ model Manouvre {
   id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   journee_id     String       @db.Uuid
   poste_id       String?      @db.Uuid
+  turbine_id     String?      @db.Uuid
   saisi_par      String       @db.Uuid
   heure_manouvre DateTime     @db.Timestamptz(6)
   description    String       @db.Text
@@ -574,6 +631,7 @@ model Manouvre {
 
   journee Journee      @relation(fields: [journee_id], references: [id], onDelete: Cascade)
   poste   Poste?       @relation(fields: [poste_id], references: [id])
+  turbine Turbine?     @relation(fields: [turbine_id], references: [id])
   saiseur Utilisateur  @relation(fields: [saisi_par], references: [id])
 
   @@map("manouvres")
@@ -631,6 +689,7 @@ model DemandeService {
 
 model MaterielDefectueux {
   id               String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  centrale_id      String?      @db.Uuid
   kks_equipement   String       @db.VarChar(50)
   description      String       @db.Text
   zone             ZoneMateriel
@@ -644,6 +703,7 @@ model MaterielDefectueux {
   cree_le          DateTime     @default(now()) @db.Timestamptz(6)
   modifie_le       DateTime     @default(now()) @db.Timestamptz(6)
 
+  centrale          Centrale?    @relation(fields: [centrale_id], references: [id])
   commentaireAuteur Utilisateur? @relation("CommentaireAuteur", fields: [commentaire_par], references: [id])
 
   @@map("materiels_defectueux")
@@ -687,6 +747,7 @@ model ActivityLog {
 
 model EssaiConfig {
   id                 String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  centrale_id        String?        @db.Uuid
   nom                String         @db.VarChar(200)
   frequence          FrequenceEssai
   jours_semaine      Int[]          @default([])
@@ -695,6 +756,7 @@ model EssaiConfig {
   cree_le            DateTime       @default(now()) @db.Timestamptz(6)
   modifie_le         DateTime       @default(now()) @db.Timestamptz(6)
 
+  centrale  Centrale?           @relation(fields: [centrale_id], references: [id])
   releves   EssaiReleveConfig[]
   instances EssaiInstance[]
 
@@ -760,12 +822,14 @@ model Consigne {
   id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   texte      String   @db.Text
   terminee   Boolean  @default(false)
+  centrale_id String? @db.Uuid
   cree_par   String   @db.Uuid
   date       DateTime @default(now()) @db.Timestamptz(6)
   cree_le    DateTime @default(now()) @db.Timestamptz(6)
   modifie_le DateTime @default(now()) @db.Timestamptz(6)
 
-  auteur Utilisateur @relation(fields: [cree_par], references: [id])
+  auteur   Utilisateur @relation(fields: [cree_par], references: [id])
+  centrale Centrale?   @relation(fields: [centrale_id], references: [id])
 
   @@map("consignes")
 }

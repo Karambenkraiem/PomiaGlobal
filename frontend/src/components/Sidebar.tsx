@@ -5,7 +5,7 @@ import {
   LayoutDashboard, BookOpen, ClipboardList, Activity,
   Wrench, Bell, AlertTriangle, Users, Settings, Zap, LogOut, CalendarDays, FileText,
   Sun, Moon, History, ChevronLeft, ChevronRight, ChevronDown, LineChart, BarChart3, ClipboardCheck, Database,
-  NotebookPen, LifeBuoy,
+  NotebookPen, LifeBuoy, Building2,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -32,6 +32,7 @@ const navItems: NavItem[] = [
 ];
 
 const adminItems = [
+  { to: '/admin/centrales', icon: Building2, label: 'Centrales & turbines', adminOnly: true },
   { to: '/admin/users', icon: Users, label: 'Utilisateurs' },
   { to: '/admin/seuils', icon: Settings, label: 'Seuils d\'alerte' },
   { to: '/admin/logs', icon: History, label: 'Journal d\'activité' },
@@ -68,8 +69,8 @@ export default function Sidebar({ onClose }: { onClose?: () => void }) {
           <img src="/logo.png" alt="POMIA Logo" className="w-10 h-10 object-contain flex-shrink-0" />
           {!collapsed && (
             <div className="min-w-0">
-              <p className="text-white font-bold text-sm leading-tight truncate">POMIA</p>
-              <p className="text-slate-400 text-xs truncate">Supervision industrielle</p>
+              <p className="text-white font-bold text-sm leading-tight truncate">PomiaGlobal</p>
+              <p className="text-slate-400 text-xs truncate">Parc de production STEG</p>
             </div>
           )}
         </div>

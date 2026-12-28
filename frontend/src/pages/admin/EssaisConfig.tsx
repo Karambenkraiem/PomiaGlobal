@@ -4,6 +4,7 @@ import { essaisApi } from '../../lib/api';
 import PageHeader from '../../components/PageHeader';
 import Modal from '../../components/Modal';
 import { Plus, Pencil, Trash2, X, ChevronUp, ChevronDown } from 'lucide-react';
+import { useCentrale } from '../../contexts/CentraleContext';
 import { FREQUENCE_ESSAI_LABELS, TYPE_RELEVE_ESSAI_LABELS } from '../../types';
 import type { EssaiConfig, FrequenceEssai, TypeReleveEssai } from '../../types';
 
@@ -24,6 +25,8 @@ const EMPTY_RELEVE: ReleveForm = { nom: '', type: 'valeur', unite: '', options: 
 const EMPTY_FORM = { nom: '', frequence: 'journalier' as FrequenceEssai, joursSemaine: [] as number[], actif: true, releves: [] as ReleveForm[] };
 
 export default function EssaisConfig() {
+  // Les essais sont propres à chaque centrale : paramétrage réservé à la sienne.
+  const { canEdit: canEditCentrale, centrale } = useCentrale();
   const qc = useQueryClient();
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -118,13 +121,13 @@ export default function EssaisConfig() {
     <div>
       <PageHeader
         title="Paramétrage des Essais"
-        subtitle="Essais périodiques déclenchés automatiquement à la création de la journée"
-        actions={
+        subtitle={`Essais périodiques de ${centrale?.nom ?? 'la centrale'}, déclenchés automatiquement à la création de la journée`}
+        actions={canEditCentrale && (
           <button onClick={openCreate}
             className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-600 text-slate-900 font-medium px-3 py-1.5 rounded-lg text-sm">
             <Plus size={14} /> Nouvel essai
           </button>
-        }
+        )}
       />
 
       <div className="p-3 sm:p-6">
@@ -164,8 +167,10 @@ export default function EssaisConfig() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex gap-2">
+                        {canEditCentrale && <>
                         <button onClick={() => openEdit(e)} className="text-slate-500 hover:text-amber-400 transition-colors"><Pencil size={13} /></button>
                         <button onClick={() => setConfirmDeleteId(e.id)} className="text-slate-500 hover:text-red-400 transition-colors"><Trash2 size={13} /></button>
+                        </>}
                       </div>
                     </td>
                   </tr>

@@ -47,6 +47,24 @@ export interface EssaiInstanceT {
   executant?: { nom: string; prenom: string } | null;
 }
 
+export interface Turbine {
+  id: string;
+  centrale_id: string;
+  nom: string;
+  code: string;
+  ordre: number;
+  actif: boolean;
+}
+
+export interface Centrale {
+  id: string;
+  nom: string;
+  code: string;
+  actif?: boolean;
+  turbines: Turbine[];
+  _count?: { utilisateurs: number };
+}
+
 export interface User {
   id: string;
   nom: string;
@@ -54,6 +72,9 @@ export interface User {
   matricule: string;
   role: Role;
   actif?: boolean;
+  /** Centrale de rattachement : saisie autorisée uniquement dans celle-ci (null = aucune, sauf administrateur). */
+  centrale_id?: string | null;
+  centrale?: { id: string; nom: string; code: string } | null;
 }
 
 export interface Journee {

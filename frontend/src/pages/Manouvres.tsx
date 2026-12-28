@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { manouvresApi, journeesApi } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useCentrale } from '../contexts/CentraleContext';
 import { useSelectedDate } from '../contexts/SelectedDateContext';
 import PageHeader from '../components/PageHeader';
 import DateInput from '../components/DateInput';
@@ -120,10 +121,14 @@ type RowState = { heure: string; description: string };
 
 export default function Manouvres() {
   const { user } = useAuth();
+  // Saisie et modification réservées à la centrale de l'agent (lecture seule ailleurs).
+  const { canEdit: canEditCentrale, turbine, turbines } = useCentrale();
+  // Plusieurs turbines : la manœuvre est rattachée à la turbine choisie en haut de page.
+  const multiTurbines = turbines.length > 1;
   const [searchParams] = useSearchParams();
   const [tab, setTab] = useState<Tab>(searchParams.get('tab') === 'incident' ? 'incident' : 'manoeuvre');
-  const canEditManoeuvre = ['chef_bloc', 'chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '');
-  const canEditIncident = ['chef_quart', 'admin'].includes(user?.role ?? '');
+  const canEditManoeuvre = ['chef_bloc', 'chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '') && canEditCentrale;
+  const canEditIncident = ['chef_quart', 'admin'].includes(user?.role ?? '') && canEditCentrale;
   const canEdit = tab === 'manoeuvre' ? canEditManoeuvre : canEditIncident;
 
   const qc = useQueryClient();
@@ -147,7 +152,9 @@ export default function Manouvres() {
   });
 
   const entries = allEntries?.filter((m: any) =>
-    tab === 'incident' ? m.type_manouvre === 'incident' : m.type_manouvre !== 'incident'
+    (tab === 'incident' ? m.type_manouvre === 'incident' : m.type_manouvre !== 'incident') &&
+    // Turbine consultée + manœuvres communes à toute la centrale.
+    (!multiTurbines || !m.turbine_id || m.turbine_id === turbine?.id)
   );
 
   const newHeureRef = useRef<HTMLInputElement>(null);
@@ -181,6 +188,7 @@ export default function Manouvres() {
       description,
       type_manouvre: (tab === 'incident' ? 'incident' : 'exploitation') as TypeManouvre,
       feuille_numero: 1,
+      turbine_id: turbine?.id ?? null,
     });
   }
 
@@ -330,7 +338,14 @@ export default function Manouvres() {
                       <td className="text-center px-4 py-3 font-mono text-amber-400 font-bold">
                         {formatTunisHM(m.heure_manouvre)}
                       </td>
-                      <td className="px-4 py-3 text-slate-200">{m.description}</td>
+                      <td className="px-4 py-3 text-slate-200">
+                        {multiTurbines && (
+                          <span className="mr-2 text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-700 text-slate-300 align-middle">
+                            {m.turbine?.nom ?? 'Centrale'}
+                          </span>
+                        )}
+                        {m.description}
+                      </td>
                       <td className="px-2 py-3 text-center" onClick={e => e.stopPropagation()}>
                         {canEdit && (
                           <button onClick={() => deleteMut.mutate(m.id)} disabled={deleteMut.isPending}

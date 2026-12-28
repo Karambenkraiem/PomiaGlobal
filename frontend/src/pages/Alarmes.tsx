@@ -2,6 +2,7 @@ import { useState, useRef, useMemo, forwardRef, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { alarmesApi, journeesApi } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useCentrale } from '../contexts/CentraleContext';
 import { useSelectedDate } from '../contexts/SelectedDateContext';
 import PageHeader from '../components/PageHeader';
 import DateInput from '../components/DateInput';
@@ -23,7 +24,9 @@ type SortCol = 'tag' | 'designation' | 'equipement' | 'premiere_apparition';
 
 export default function Alarmes() {
   const { user } = useAuth();
-  const canEdit = ['chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '');
+  // Saisie et modification réservées à la centrale de l'agent (lecture seule ailleurs).
+  const { canEdit: canEditCentrale } = useCentrale();
+  const canEdit = ['chef_quart', 'chef_exploitation', 'admin'].includes(user?.role ?? '') && canEditCentrale;
   const qc = useQueryClient();
   const today = format(new Date(), 'yyyy-MM-dd');
   const { selectedDate, setSelectedDate } = useSelectedDate();

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { getScope } from './scope';
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api',
@@ -7,6 +8,11 @@ const api = axios.create({
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('pomia_token');
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  // Centrale / turbine consultées (sélecteur en haut de page) : le serveur filtre
+  // les lectures dessus et refuse toute écriture hors de la centrale de l'utilisateur.
+  const { centraleId, turbineId } = getScope();
+  if (centraleId) config.headers['X-Centrale-Id'] = centraleId;
+  if (turbineId) config.headers['X-Turbine-Id'] = turbineId;
   return config;
 });
 
@@ -37,6 +43,16 @@ export const authApi = {
   demoStatus: () => api.get('/auth/demo-status').then((r) => r.data),
   setDemoStatus: (enabled: boolean) =>
     api.put('/auth/demo-status', { enabled }).then((r) => r.data),
+};
+
+// Centrales & turbines
+export const centralesApi = {
+  list: (tous = false) => api.get('/centrales', { params: tous ? { tous: 'true' } : undefined }).then((r) => r.data),
+  create: (data: { nom: string; code: string }) => api.post('/centrales', data).then((r) => r.data),
+  update: (id: string, data: any) => api.put(`/centrales/${id}`, data).then((r) => r.data),
+  createTurbine: (centraleId: string, data: { nom: string; code: string }) =>
+    api.post(`/centrales/${centraleId}/turbines`, data).then((r) => r.data),
+  updateTurbine: (id: string, data: any) => api.put(`/centrales/turbines/${id}`, data).then((r) => r.data),
 };
 
 // Users

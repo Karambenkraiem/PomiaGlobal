@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { essaisApi } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useCentrale } from '../contexts/CentraleContext';
 import PageHeader from '../components/PageHeader';
 import Modal from '../components/Modal';
 import { useToast, ToastContainer } from '../components/Toast';
@@ -27,7 +28,9 @@ function StatutBadge({ statut }: { statut: StatutEssai }) {
 export default function EssaiHistorique() {
   const { essaiId } = useParams<{ essaiId: string }>();
   const { user } = useAuth();
-  const canUnlock = ['chef_exploitation', 'admin'].includes(user?.role ?? '');
+  // Saisie et modification réservées à la centrale de l'agent (lecture seule ailleurs).
+  const { canEdit: canEditCentrale } = useCentrale();
+  const canUnlock = ['chef_exploitation', 'admin'].includes(user?.role ?? '') && canEditCentrale;
   const qc = useQueryClient();
   const { toasts, show: showToast, dismiss } = useToast();
   const [detailId, setDetailId] = useState<string | null>(null);

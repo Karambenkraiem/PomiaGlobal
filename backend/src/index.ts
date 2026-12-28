@@ -22,6 +22,8 @@ import consignesRouter from './routes/consignes';
 import reclamationsRouter from './routes/reclamations';
 import visitesRouter from './routes/visites';
 import demoRouter from './routes/demo';
+import centralesRouter from './routes/centrales';
+import { bootstrapCentrales } from './lib/bootstrap';
 import { activityLogger } from './middleware/activityLog';
 import { startReleveCron } from './cron';
 
@@ -62,6 +64,7 @@ app.use('/api/consignes', consignesRouter);
 app.use('/api/reclamations', reclamationsRouter);
 app.use('/api/visites', visitesRouter);
 app.use('/api/demo', demoRouter);
+app.use('/api/centrales', centralesRouter);
 
 app.get('/api/health', (_, res) => res.json({ status: 'ok', time: new Date() }));
 
@@ -88,7 +91,12 @@ async function seedAdmin() {
 }
 
 app.listen(PORT, async () => {
-  console.log(`POMIA backend démarré sur le port ${PORT}`);
+  console.log(`PomiaGlobal backend démarré sur le port ${PORT}`);
+  try {
+    await bootstrapCentrales();
+  } catch (e) {
+    console.error('bootstrapCentrales failed:', e);
+  }
   try {
     await seedAdmin();
   } catch (e) {

@@ -1,4 +1,5 @@
 import prisma from './prisma';
+import { bootstrapCentrales } from './bootstrap';
 
 // Jeu de données de démonstration — ~60 jours d'historique fictif, pensé pour
 // que toutes les pages de l'application (dashboard, analyse, essais, réclamations,
@@ -99,6 +100,17 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
   // Les utilisateurs sont vérifiés d'abord : rien n'est supprimé si la génération ne peut pas suivre.
   if (remplacer) await supprimerDonneesExploitation();
 
+  // Les données fictives décrivent La Goulette (une turbine), centrale des personas de démo.
+  await bootstrapCentrales();
+  const centrale = (await prisma.centrale.findUnique({ where: { code: 'GOU' } }))
+    ?? (await prisma.centrale.findFirst({ orderBy: { nom: 'asc' } }));
+  const turbine = centrale
+    ? await prisma.turbine.findFirst({ where: { centrale_id: centrale.id }, orderBy: [{ ordre: 'asc' }, { nom: 'asc' }] })
+    : null;
+  if (!centrale || !turbine) throw new Error('CENTRALE_MANQUANTE');
+  const C = centrale.id;
+  const T = turbine.id;
+
   const existing = await prisma.journee.count();
   if (existing > 0) throw new Error('DONNEES_PRESENTES');
 
@@ -113,9 +125,9 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
     const detailed = daysAgo <= DETAIL_DAYS;
 
     const journee = await prisma.journee.upsert({
-      where: { jour },
+      where: { centrale_id_jour: { centrale_id: C, jour } },
       update: {},
-      create: { jour, statut: isToday ? 'en_cours' : 'transmis' },
+      create: { centrale_id: C, jour, statut: isToday ? 'en_cours' : 'transmis' },
     });
     journeeIds.push({ id: journee.id, daysAgo });
 
@@ -157,10 +169,11 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
       const tempAmbiante = round(18 + Math.sin(((h - 13) / 24) * 2 * Math.PI) * 9 + rnd(-1.5, 1.5), 1);
 
       const releve = await prisma.relevesChefBloc.upsert({
-        where: { journee_id_heure_releve: { journee_id: journee.id, heure_releve: dateAt(daysAgo, h) } },
+        where: { journee_id_turbine_id_heure_releve: { journee_id: journee.id, turbine_id: T, heure_releve: dateAt(daysAgo, h) } },
         update: {},
         create: {
           journee_id: journee.id,
+          turbine_id: T,
           poste_id: posteForHour(h),
           saisi_par: cb.id,
           heure_releve: dateAt(daysAgo, h),
@@ -220,10 +233,11 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
       });
 
       await prisma.relevesOperateur.upsert({
-        where: { journee_id_heure_releve: { journee_id: journee.id, heure_releve: dateAt(daysAgo, h) } },
+        where: { journee_id_turbine_id_heure_releve: { journee_id: journee.id, turbine_id: T, heure_releve: dateAt(daysAgo, h) } },
         update: {},
         create: {
           journee_id: journee.id,
+          turbine_id: T,
           poste_id: posteForHour(h),
           saisi_par: op1.id,
           heure_releve: dateAt(daysAgo, h),
@@ -244,10 +258,11 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
     const e24 = energieCumulee + energieJour;
     energieCumulee = e24;
     await prisma.compteursJournaliers.upsert({
-      where: { journee_id: journee.id },
+      where: { journee_id_turbine_id: { journee_id: journee.id, turbine_id: T } },
       update: {},
       create: {
         journee_id: journee.id,
+        turbine_id: T,
         energie_active_00h: round(e00, 3),
         energie_active_24h: round(e24, 3),
         auxiliaires_00h: round(e00 * 0.026, 3),
@@ -274,6 +289,7 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
       await prisma.manouvre.create({
         data: {
           journee_id: journee.id,
+          turbine_id: T,
           poste_id: posteForHour(h),
           saisi_par: cq.id,
           heure_manouvre: dateAt(daysAgo, h, rint(0, 59)),
@@ -345,12 +361,12 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
 
   // Matériels défectueux (indépendants des journées)
   await prisma.materielDefectueux.createMany({
-    data: [
+    data: ([
       { kks_equipement: '10MBA30CP002', description: 'Fuite mineure huile de graissage palier 4', zone: 'tg', date_declaration: dayDate(6), statut: 'ouvert' },
       { kks_equipement: '10MKA10AA010', description: 'Ventilateur auxiliaire n°1 bruit anormal au démarrage', zone: 'auxiliaires', date_declaration: dayDate(28), date_cloture: dayDate(20), statut: 'cloture' },
       { kks_equipement: '10MBL20CP005', description: "Capteur de niveau réservoir d'expansion dérive", zone: 'auxiliaires', date_declaration: dayDate(45), date_cloture: dayDate(38), statut: 'cloture' },
       { kks_equipement: '10GAA10AA001', description: 'Échauffement anormal enroulement transformateur principal', zone: 'alternateur', date_declaration: dayDate(3), statut: 'ouvert' },
-    ],
+    ] as const).map((d) => ({ ...d, centrale_id: C })),
   });
   console.log('Matériels défectueux : 4 créés.');
 
@@ -400,6 +416,7 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
   for (const cfg of essaisConfig) {
     const created = await prisma.essaiConfig.create({
       data: {
+        centrale_id: C,
         nom: cfg.nom,
         frequence: cfg.frequence,
         jours_semaine: cfg.jours_semaine,
@@ -464,6 +481,7 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
   for (const c of consignesData) {
     await prisma.consigne.create({
       data: {
+        centrale_id: C,
         texte: c.texte,
         terminee: c.terminee,
         cree_par: chefExploitation.id,

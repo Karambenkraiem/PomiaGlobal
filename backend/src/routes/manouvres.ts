@@ -1,15 +1,31 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
+import { guardWrites, centraleOfJournee, centraleViaJournee, viewCentraleId, sendError, HttpError, isUuid } from '../lib/scope';
 
 const router = Router();
 router.use(authenticate);
+router.use(guardWrites(async (req, [id]) =>
+  id ? centraleViaJournee((x) => prisma.manouvre.findUnique({ where: { id: x }, select: { journee_id: true } }), id) : centraleOfJournee(req.body?.journee_id)));
+
+/** Turbine facultative d'une manœuvre (vide = toute la centrale) ; doit appartenir à la centrale de la journée. */
+async function checkTurbine(journeeId: string, turbineId: unknown): Promise<string | null | undefined> {
+  if (turbineId === undefined) return undefined;
+  if (turbineId === null || turbineId === '') return null;
+  if (!isUuid(turbineId)) throw new HttpError(400, 'Turbine invalide');
+  const [t, c] = await Promise.all([
+    prisma.turbine.findUnique({ where: { id: turbineId }, select: { centrale_id: true } }),
+    centraleOfJournee(journeeId),
+  ]);
+  if (!t || t.centrale_id !== c) throw new HttpError(400, "Cette turbine n'appartient pas à la centrale de la journée.");
+  return turbineId;
+}
 
 router.get('/journee/:journeeId', async (req, res) => {
   try {
     const manouvres = await prisma.manouvre.findMany({
       where: { journee_id: req.params.journeeId },
-      include: { saiseur: { select: { nom: true, prenom: true } } },
+      include: { saiseur: { select: { nom: true, prenom: true } }, turbine: { select: { id: true, nom: true } } },
       orderBy: { heure_manouvre: 'asc' },
     });
     res.json(manouvres);
@@ -43,8 +59,10 @@ router.get('/recherche', requireRole('chef_quart', 'chef_exploitation', 'directe
       return res.status(400).json({ error: 'Paramètres from/to requis (yyyy-MM-dd)' });
     }
 
+    const centraleId = await viewCentraleId(req);
     const where: any = {
       heure_manouvre: { gte: new Date(`${from}T00:00:00.000Z`), lte: new Date(`${to}T23:59:59.999Z`) },
+      journee: { centrale_id: centraleId ?? undefined },
     };
     if (type === 'incident') where.type_manouvre = 'incident';
     else if (type === 'manoeuvre') where.type_manouvre = { not: 'incident' };
@@ -91,21 +109,23 @@ router.post('/', async (req, res) => {
     if (type_manouvre === 'incident' && !['chef_quart', 'admin'].includes(req.user!.role)) {
       return res.status(403).json({ error: 'Seul le chef de quart ou un administrateur peut saisir un incident' });
     }
+    const turbine_id = await checkTurbine(journee_id, req.body.turbine_id);
     const manouvre = await prisma.manouvre.create({
       data: {
         journee_id,
         poste_id,
+        turbine_id: turbine_id ?? null,
         saisi_par: req.user!.userId,
         heure_manouvre: new Date(heure_manouvre),
         description,
         type_manouvre,
         feuille_numero: feuille_numero || 1,
       },
-      include: { saiseur: { select: { nom: true, prenom: true } } },
+      include: { saiseur: { select: { nom: true, prenom: true } }, turbine: { select: { id: true, nom: true } } },
     });
     res.status(201).json(manouvre);
-  } catch {
-    res.status(500).json({ error: 'Erreur serveur' });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 
@@ -118,9 +138,11 @@ router.put('/:id', async (req, res) => {
     }
 
     const { heure_manouvre, description, type_manouvre, feuille_numero } = req.body;
+    const turbine_id = await checkTurbine(existing.journee_id, req.body.turbine_id);
     const manouvre = await prisma.manouvre.update({
       where: { id: req.params.id },
       data: {
+        turbine_id,
         heure_manouvre: heure_manouvre ? new Date(heure_manouvre) : undefined,
         description,
         type_manouvre,
@@ -128,8 +150,8 @@ router.put('/:id', async (req, res) => {
       },
     });
     res.json(manouvre);
-  } catch {
-    res.status(500).json({ error: 'Erreur serveur' });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 

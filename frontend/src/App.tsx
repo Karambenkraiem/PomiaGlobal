@@ -5,6 +5,7 @@ import { visitesApi } from './lib/api';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { SelectedDateProvider } from './contexts/SelectedDateContext';
+import { CentraleProvider } from './contexts/CentraleContext';
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null };
@@ -46,6 +47,7 @@ import Consignes from './pages/Consignes';
 import Reclamations from './pages/Reclamations';
 import Visites from './pages/admin/Visites';
 import DonneesDemo from './pages/admin/DonneesDemo';
+import Centrales from './pages/admin/Centrales';
 import ReclamationDetail from './pages/ReclamationDetail';
 import InstallPrompt from './components/InstallPrompt';
 import AndroidBackButton from './components/AndroidBackButton';
@@ -127,6 +129,7 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
       <AuthProvider>
+      <CentraleProvider>
       <SelectedDateProvider>
         <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <VisiteTracker />
@@ -154,6 +157,7 @@ export default function App() {
               <Route path="essai/:essaiId" element={<EssaiHistorique />} />
               <Route path="admin/essais" element={<AdminRoute><EssaisConfig /></AdminRoute>} />
               <Route path="admin/visites" element={<AdminOnlyRoute><Visites /></AdminOnlyRoute>} />
+              <Route path="admin/centrales" element={<AdminOnlyRoute><Centrales /></AdminOnlyRoute>} />
               <Route path="admin/donnees-demo" element={<AdminOnlyRoute><DonneesDemo /></AdminOnlyRoute>} />
               <Route path="consignes" element={<ConsigneRoute><Consignes /></ConsigneRoute>} />
               <Route path="reclamations" element={<ReclamationRoute><Reclamations /></ReclamationRoute>} />
@@ -166,6 +170,7 @@ export default function App() {
           <InactivityLogout />
         </BrowserRouter>
       </SelectedDateProvider>
+      </CentraleProvider>
       </AuthProvider>
       </ThemeProvider>
     </QueryClientProvider>

@@ -1,16 +1,40 @@
 import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
+import {
+  guardWrites, centraleOfJournee, centraleViaJournee, viewCentraleId, viewTurbineId, resolveTurbine, sendError,
+  HttpError,
+} from '../lib/scope';
 
 const router = Router();
 router.use(authenticate);
+
+// Saisie / modification des relevés : uniquement dans la centrale de l'utilisateur.
+router.use(guardWrites(async (req, [kind, id]) => {
+  if (!id) return centraleOfJournee(req.body?.journee_id);
+  if (kind === 'bloc') return centraleViaJournee((x) => prisma.relevesChefBloc.findUnique({ where: { id: x }, select: { journee_id: true } }), id);
+  if (kind === 'operateur') return centraleViaJournee((x) => prisma.relevesOperateur.findUnique({ where: { id: x }, select: { journee_id: true } }), id);
+  return null;
+}));
+
+/** Filtre lecture par turbine consultée (toutes les turbines si aucune n'est précisée). */
+function turbineFilter(req: any) {
+  const t = viewTurbineId(req);
+  return t ? { turbine_id: t } : {};
+}
+
+/** Restreint une requête par plage horaire à la centrale (et la turbine) consultées. */
+async function scopeWhere(req: any) {
+  const centraleId = await viewCentraleId(req);
+  return { journee: { centrale_id: centraleId ?? undefined }, ...turbineFilter(req) };
+}
 
 // ===== RELEVES CHEF DE BLOC =====
 
 router.get('/bloc/journee/:journeeId', async (req, res) => {
   try {
     const releves = await prisma.relevesChefBloc.findMany({
-      where: { journee_id: req.params.journeeId },
+      where: { journee_id: req.params.journeeId, ...turbineFilter(req) },
       include: {
         saiseur: { select: { nom: true, prenom: true, matricule: true } },
         generateur: true,
@@ -58,7 +82,10 @@ function withSpreadCalcule(ec: any) {
 
 router.post('/bloc', async (req, res) => {
   try {
-    const { journee_id, poste_id, heure_releve, generateur, huile, vibrations, echappement, metal_blanc, ...main } = req.body;
+    const { journee_id, poste_id, heure_releve, generateur, huile, vibrations, echappement, metal_blanc, turbine_id: tIn, turbine: _t, ...main } = req.body;
+    const centraleId = await centraleOfJournee(journee_id);
+    if (!centraleId) throw new HttpError(404, 'Journée introuvable');
+    const turbine_id = await resolveTurbine(req, centraleId, tIn);
 
     // Strip empty sub-objects to avoid creating useless DB rows
     const hasValues = (obj: any) => obj && typeof obj === 'object' && Object.values(obj).some(v => v !== null && v !== undefined && v !== '');
@@ -69,6 +96,7 @@ router.post('/bloc', async (req, res) => {
         ...main,
         journee_id,
         poste_id,
+        turbine_id,
         saisi_par: req.user!.userId,
         heure_releve: new Date(heure_releve),
         ...(hasValues(generateur) && { generateur: { create: generateur } }),
@@ -81,9 +109,8 @@ router.post('/bloc', async (req, res) => {
     });
     res.status(201).json(releve);
   } catch (err: any) {
-    console.error('[POST /bloc]', err);
     if (err.code === 'P2002') return res.status(409).json({ error: 'Un relevé existe déjà pour cette heure' });
-    res.status(500).json({ error: err.message ?? 'Erreur serveur' });
+    sendError(res, err);
   }
 });
 
@@ -98,7 +125,7 @@ function stripRelationMeta(obj: any) {
 
 router.put('/bloc/:id', async (req, res) => {
   try {
-    const { id, journee_id, cree_le, synced, deverrouille, saiseur, journee, poste, heure_releve,
+    const { id, journee_id, cree_le, synced, deverrouille, saiseur, journee, poste, heure_releve, turbine_id, turbine,
             generateur, huile, vibrations, echappement, metal_blanc, ...rest } = req.body;
     const main = { ...rest, saisi_par: req.user!.userId, heure_releve: new Date(heure_releve), deverrouille: false };
     const echappementCalc = echappement ? withSpreadCalcule(echappement) : echappement;
@@ -156,12 +183,15 @@ router.get('/jour/:date', async (req, res) => {
   try {
     const jourDate = new Date(`${req.params.date}T00:00:00.000Z`);
 
-    const journee = await prisma.journee.findUnique({ where: { jour: jourDate } });
+    const centraleId = await viewCentraleId(req);
+    const journee = centraleId
+      ? await prisma.journee.findUnique({ where: { centrale_id_jour: { centrale_id: centraleId, jour: jourDate } } })
+      : null;
     if (!journee) return res.json({ bloc: [], operateur: [] });
 
     const [bloc, operateur] = await Promise.all([
       prisma.relevesChefBloc.findMany({
-        where: { journee_id: journee.id },
+        where: { journee_id: journee.id, ...turbineFilter(req) },
         include: {
           saiseur: { select: { nom: true, prenom: true, matricule: true } },
           generateur: true,
@@ -173,7 +203,7 @@ router.get('/jour/:date', async (req, res) => {
         orderBy: { heure_releve: 'asc' },
       }),
       prisma.relevesOperateur.findMany({
-        where: { journee_id: journee.id },
+        where: { journee_id: journee.id, ...turbineFilter(req) },
         include: { saiseur: { select: { nom: true, prenom: true, matricule: true } } },
         orderBy: { heure_releve: 'asc' },
       }),
@@ -197,7 +227,7 @@ router.get('/plage', async (req, res) => {
     if (!from || !to || typeof from !== 'string' || typeof to !== 'string') {
       return res.status(400).json({ error: 'Paramètres from/to requis (ISO datetime)' });
     }
-    const where = { heure_releve: { gte: new Date(from), lte: new Date(to) } };
+    const where = { heure_releve: { gte: new Date(from), lte: new Date(to) }, ...(await scopeWhere(req)) };
 
     const rows = source === 'bloc'
       ? await prisma.relevesChefBloc.findMany({
@@ -218,7 +248,7 @@ router.get('/plage', async (req, res) => {
 router.get('/operateur/journee/:journeeId', async (req, res) => {
   try {
     const releves = await prisma.relevesOperateur.findMany({
-      where: { journee_id: req.params.journeeId },
+      where: { journee_id: req.params.journeeId, ...turbineFilter(req) },
       include: { saiseur: { select: { nom: true, prenom: true, matricule: true } } },
       orderBy: { heure_releve: 'asc' },
     });
@@ -243,12 +273,16 @@ router.get('/operateur/:id', async (req, res) => {
 
 router.post('/operateur', async (req, res) => {
   try {
-    const { journee_id, poste_id, heure_releve, ...rest } = req.body;
+    const { journee_id, poste_id, heure_releve, turbine_id: tIn, turbine: _t, ...rest } = req.body;
+    const centraleId = await centraleOfJournee(journee_id);
+    if (!centraleId) throw new HttpError(404, 'Journée introuvable');
+    const turbine_id = await resolveTurbine(req, centraleId, tIn);
     const releve = await prisma.relevesOperateur.create({
       data: {
         ...rest,
         journee_id,
         poste_id,
+        turbine_id,
         saisi_par: req.user!.userId,
         heure_releve: new Date(heure_releve),
       },
@@ -256,14 +290,14 @@ router.post('/operateur', async (req, res) => {
     res.status(201).json(releve);
   } catch (err: any) {
     if (err.code === 'P2002') return res.status(409).json({ error: 'Un relevé existe déjà pour cette heure' });
-    res.status(500).json({ error: 'Erreur serveur' });
+    sendError(res, err);
   }
 });
 
 router.put('/operateur/:id', async (req, res) => {
   try {
     // Strip non-updatable fields and Prisma relation objects sent by the frontend
-    const { id, journee_id, cree_le, synced, deverrouille, saiseur, journee, poste, heure_releve, ...rest } = req.body;
+    const { id, journee_id, cree_le, synced, deverrouille, saiseur, journee, poste, heure_releve, turbine_id, turbine, ...rest } = req.body;
     const releve = await prisma.relevesOperateur.update({
       where: { id: req.params.id },
       data: {
@@ -358,7 +392,10 @@ router.get('/serie/:metricId', requireRole('chef_quart', 'chef_exploitation', 'd
     if (!from || !to || typeof from !== 'string' || typeof to !== 'string') {
       return res.status(400).json({ error: 'Paramètres from/to requis (yyyy-MM-dd)' });
     }
-    const where = { heure_releve: { gte: new Date(`${from}T00:00:00.000Z`), lte: new Date(`${to}T23:59:59.999Z`) } };
+    const where = {
+      heure_releve: { gte: new Date(`${from}T00:00:00.000Z`), lte: new Date(`${to}T23:59:59.999Z`) },
+      ...(await scopeWhere(req)),
+    };
 
     const rows = metric.source === 'bloc'
       ? await prisma.relevesChefBloc.findMany({
@@ -453,23 +490,39 @@ function findConsoAuxCyclesRegression(cycles: any): string | null {
   return null;
 }
 
+/** Turbine des compteurs consultés : celle demandée, sinon la seule de la centrale. */
+async function compteursTurbine(req: any, journeeId: string, explicit?: unknown): Promise<{ centraleId: string; turbineId: string }> {
+  const centraleId = await centraleOfJournee(journeeId);
+  if (!centraleId) throw new HttpError(404, 'Journée introuvable');
+  return { centraleId, turbineId: await resolveTurbine(req, centraleId, explicit) };
+}
+
+function dayShift(d: Date, days: number) {
+  const r = new Date(d);
+  r.setUTCDate(r.getUTCDate() + days);
+  return r;
+}
+
 router.get('/compteurs/:journeeId', async (req, res) => {
   try {
+    const { turbineId } = await compteursTurbine(req, req.params.journeeId);
     const compteurs = await prisma.compteursJournaliers.findUnique({
-      where: { journee_id: req.params.journeeId },
+      where: { journee_id_turbine_id: { journee_id: req.params.journeeId, turbine_id: turbineId } },
     });
     res.json(compteurs);
-  } catch {
-    res.status(500).json({ error: 'Erreur serveur' });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 
 router.post('/compteurs', async (req, res) => {
   try {
-    const { journee_id, ...data } = req.body;
+    const { journee_id, turbine_id: tIn, turbine: _t, id: _id, cree_le: _c, journee: _j, ...data } = req.body;
+    const { centraleId, turbineId } = await compteursTurbine(req, journee_id, tIn);
+    const key = (jid: string) => ({ journee_id_turbine_id: { journee_id: jid, turbine_id: turbineId } });
     const touchedFields = new Set(Object.keys(data));
 
-    const existing = await prisma.compteursJournaliers.findUnique({ where: { journee_id } });
+    const existing = await prisma.compteursJournaliers.findUnique({ where: key(journee_id) });
     const merged = { ...(existing || {}), ...data };
 
     const regression = findCounterRegression(merged, touchedFields) || findConsoAuxCyclesRegression(data.conso_aux_cycles);
@@ -479,13 +532,13 @@ router.post('/compteurs', async (req, res) => {
 
     const journee = await prisma.journee.findUnique({ where: { id: journee_id } });
 
-    // Continuité avec la veille : le 00h du jour ne doit pas être inférieur au 24h précédent.
+    // Continuité avec la veille (même centrale, même turbine) : le 00h du jour ne doit pas être inférieur au 24h précédent.
     if (journee) {
-      const prevDay = new Date(journee.jour);
-      prevDay.setUTCDate(prevDay.getUTCDate() - 1);
-      const prevJournee = await prisma.journee.findUnique({ where: { jour: prevDay } });
+      const prevJournee = await prisma.journee.findUnique({
+        where: { centrale_id_jour: { centrale_id: centraleId, jour: dayShift(journee.jour, -1) } },
+      });
       if (prevJournee) {
-        const prevCompteurs = await prisma.compteursJournaliers.findUnique({ where: { journee_id: prevJournee.id } });
+        const prevCompteurs = await prisma.compteursJournaliers.findUnique({ where: key(prevJournee.id) });
         if (prevCompteurs) {
           for (const [from24h, to00h] of CARRY) {
             if (!touchedFields.has(to00h)) continue;
@@ -502,16 +555,16 @@ router.post('/compteurs', async (req, res) => {
     }
 
     const compteurs = await prisma.compteursJournaliers.upsert({
-      where: { journee_id },
-      create: { journee_id, ...data },
+      where: key(journee_id),
+      create: { journee_id, turbine_id: turbineId, ...data },
       update: data,
     });
 
-    // Reporter les valeurs 24h → 00h de la journée suivante
+    // Reporter les valeurs 24h → 00h de la journée suivante (même centrale, même turbine)
     if (journee) {
-      const nextDay = new Date(journee.jour);
-      nextDay.setUTCDate(nextDay.getUTCDate() + 1);
-      const nextJournee = await prisma.journee.findUnique({ where: { jour: nextDay } });
+      const nextJournee = await prisma.journee.findUnique({
+        where: { centrale_id_jour: { centrale_id: centraleId, jour: dayShift(journee.jour, 1) } },
+      });
       if (nextJournee) {
         const carry: Record<string, any> = {};
         for (const [from, to] of CARRY) {
@@ -519,8 +572,8 @@ router.post('/compteurs', async (req, res) => {
         }
         if (Object.keys(carry).length > 0) {
           await prisma.compteursJournaliers.upsert({
-            where: { journee_id: nextJournee.id },
-            create: { journee_id: nextJournee.id, ...carry },
+            where: key(nextJournee.id),
+            create: { journee_id: nextJournee.id, turbine_id: turbineId, ...carry },
             update: carry,
           });
         }
@@ -528,9 +581,8 @@ router.post('/compteurs', async (req, res) => {
     }
 
     res.json(compteurs);
-  } catch (err: any) {
-    console.error('[POST /compteurs]', err);
-    res.status(500).json({ error: err.message ?? 'Erreur serveur' });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 
