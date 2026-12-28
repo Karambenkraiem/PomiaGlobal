@@ -23,6 +23,7 @@ import reclamationsRouter from './routes/reclamations';
 import visitesRouter from './routes/visites';
 import demoRouter from './routes/demo';
 import centralesRouter from './routes/centrales';
+import parametresRouter from './routes/parametres';
 import { bootstrapCentrales } from './lib/bootstrap';
 import { activityLogger } from './middleware/activityLog';
 import { startReleveCron } from './cron';
@@ -65,6 +66,7 @@ app.use('/api/reclamations', reclamationsRouter);
 app.use('/api/visites', visitesRouter);
 app.use('/api/demo', demoRouter);
 app.use('/api/centrales', centralesRouter);
+app.use('/api/parametres', parametresRouter);
 
 app.get('/api/health', (_, res) => res.json({ status: 'ok', time: new Date() }));
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { relevesApi, journeesApi } from '../lib/api';
 import { useSelectedDate } from '../contexts/SelectedDateContext';
@@ -10,6 +10,8 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import DateInput from '../components/DateInput';
 import TimeInput from '../components/TimeInput';
 import { getTunisHour, tunisLocalToISOString } from '../lib/tz';
+import { useCatalogue, groupBySection, getParamValue } from '../lib/catalogue';
+import type { ParametreReleve } from '../types';
 
 const SLOT_HOURS = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22];
 
@@ -17,242 +19,17 @@ const SLOT_HOURS = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22];
 type FRow = { label: string; unit: string; get: (r: any) => any };
 type FSection = { title: string; rows: FRow[] };
 
-const OP_SECTIONS: FSection[] = [
-  {
-    title: 'EAU DE REFROIDISSEMENT',
-    rows: [
-      { label: 'Choix de la pompe',              unit: '—',   get: r => r?.choix_pompe },
-      { label: 'Pres. de refoulement pompe',      unit: 'bar', get: r => r?.pression_refoul_pompe_bar },
-      { label: 'Nbre de ventilateur en service',  unit: 'n°',  get: r => r?.nb_ventilateurs_service },
-      { label: 'Temp. entrée réf. WTAD1',         unit: '°C',  get: r => r?.temp_entree_ref_wtad1 },
-      { label: 'Temp. sortie réf. WTAD',          unit: '°C',  get: r => r?.temp_sortie_ref_wtad2 },
-      { label: 'Pres. retour eau de réf.',        unit: 'bar', get: r => r?.pression_retour_eau_ref },
-      { label: 'Pres. sortie eau de réf. Alt.',   unit: 'bar', get: r => r?.pression_sortie_ref_alt },
-      { label: "Niveau réservoir d'expansion",    unit: '—',   get: r => r?.niveau_reservoir_expansion },
-    ],
-  },
-  {
-    title: 'SKID GAZ',
-    rows: [
-      { label: 'Température gaz FTG-TKG', unit: '°C',  get: r => r?.temp_gaz_ftg_tkg },
-      { label: 'Pression gaz FPGI',        unit: 'bar', get: r => r?.pression_gaz_fpgi_bar },
-      { label: 'ΔP filtre',                unit: 'bar', get: r => r?.dp_filtre_gaz_bar },
-    ],
-  },
-  {
-    title: 'SKID GASOIL',
-    rows: [
-      { label: 'Pression entrée skid', unit: 'bar', get: r => r?.pression_entree_skid },
-      { label: 'ΔP filtre',            unit: 'bar', get: r => r?.dp_filtre_gasoil_bar },
-    ],
-  },
-  {
-    title: 'HUILE DE GRAISSAGE',
-    rows: [
-      { label: "Niveau d'huile du réservoir",    unit: '—', get: r => r?.niveau_huile_reservoir },
-      { label: 'Choix du filtre à huile',         unit: '—', get: r => r?.choix_filtre_huile },
-      { label: "Choix du réfrigérant d'huile",    unit: '—', get: r => r?.choix_refrigerant_huile },
-    ],
-  },
-  {
-    title: "AIR D'ATOMISATION",
-    rows: [
-      { label: "Pression d'air d'atomisation", unit: 'bar', get: r => r?.pression_air_atomisation },
-    ],
-  },
-  {
-    title: 'FILTRE À AIR',
-    rows: [
-      { label: 'ΔP totale filtre', unit: 'kPa', get: r => r?.dp_totale_filtre_kpa },
-      { label: 'ΔP pré-filtre',    unit: 'kPa', get: r => r?.dp_pre_filtre_kpa },
-      { label: 'ΔP filtre',        unit: 'kPa', get: r => r?.dp_filtre_kpa },
-    ],
-  },
-  {
-    title: 'COMPRESSEURS ERVOR',
-    rows: [
-      { label: 'Pression Air Comprimée', unit: 'bar', get: r => r?.pression_air_comprime_bar },
-    ],
-  },
-  {
-    title: 'CONTRÔLE TP',
-    rows: [
-      { label: 'Température huile',       unit: '°C', get: r => r?.temp_huile_tp },
-      { label: 'Température Enroulement', unit: '°C', get: r => r?.temp_enroulement_tp },
-      { label: 'Niveau conservateur',     unit: '—',  get: r => r?.niv_conservateur_tp },
-      { label: 'Choix de ventilateur',    unit: '—',  get: r => r?.choix_ventilateur_tp },
-      { label: 'Parafoudres phase R',     unit: 'UN', get: r => r?.detecteurs_gaz?.para_r },
-      { label: 'Parafoudres phase S',     unit: 'UN', get: r => r?.detecteurs_gaz?.para_s },
-      { label: 'Parafoudres phase T',     unit: 'UN', get: r => r?.detecteurs_gaz?.para_t },
-    ],
-  },
-  {
-    title: 'CONTRÔLE TS',
-    rows: [
-      { label: 'Température huile',      unit: '°C', get: r => r?.temp_huile_ts },
-      { label: 'Température enroulement', unit: '°C', get: r => r?.temp_enroulement_ts },
-      { label: 'Niveau conservateur',    unit: '—',  get: r => r?.niv_conservateur_ts },
-    ],
-  },
-  {
-    title: 'SÉCURITÉ INCENDIE ET AUTRES',
-    rows: [
-      { label: 'Pression du circuit',    unit: 'bar', get: r => r?.pression_circuit_incendie },
-      { label: 'Niveau gasoil PPE',      unit: '%',   get: r => r?.niveau_gasoil_ppe_pct },
-      { label: 'Pompe jockey',           unit: '—',   get: r => r?.pompe_jockey },
-      { label: 'Paratonerre réservoir',  unit: 'UN',  get: r => r?.detecteurs_gaz?.paratonerre },
-    ],
-  },
-  {
-    title: 'GROUPE ÉLECTROGÈNE',
-    rows: [
-      { label: 'Compteur gasoil',           unit: 'L',   get: r => r?.compteur_gasoil_ge_l },
-      { label: 'Compteur énergie',           unit: 'kWh', get: r => r?.compteur_energie_ge_kwh },
-      { label: 'Stock gasoil',               unit: 'L',   get: r => r?.stock_gasoil_l },
-      { label: "T° huile de graissage",      unit: '°C',  get: r => r?.temp_huile_graissage_ge },
-      { label: 'Pression huile de graissage', unit: 'bar', get: r => r?.pression_huile_graissage_ge },
-      { label: 'T° eau primaire',            unit: '°C',  get: r => r?.temp_eau_primaire_ge },
-      { label: 'T° eau secondaire',          unit: '°C',  get: r => r?.temp_eau_secondaire_ge },
-      { label: 'Pression air de démarrage',  unit: 'bar', get: r => r?.pression_air_demarrage_ge },
-      { label: 'Nb heures de marche',        unit: 'h',   get: r => r?.nb_heures_marche_ge },
-    ],
-  },
-  {
-    title: 'DÉTECTEURS GAZ',
-    rows: [
-      ...[1,2,3,4,5,6].map(n => ({ label: `45 HA ${n}`, unit: '—', get: (r: any) => r?.detecteurs_gaz?.[`ha_${n}`] })),
-      ...[1,2,3,4,5,6].map(n => ({ label: `45 HT ${n}`, unit: '—', get: (r: any) => r?.detecteurs_gaz?.[`ht_${n}`] })),
-    ],
-  },
-];
-
 // ─── Structure feuille Chef de Bloc ─────────────────────────────────────────
 type BRow = { label: string; unit: string; get: (r: any) => any };
 type BSection = { title: string; rows: BRow[] };
 
-const BLOC_SECTIONS: BSection[] = [
-  {
-    title: 'CONDITIONS AMBIANTES & TURBINE',
-    rows: [
-      { label: 'Temp. ambiante CTIM',         unit: '°C',    get: r => r?.temp_ambiante_ctim },
-      { label: 'Press. atmosphérique AFPAP',  unit: 'mmHg',  get: r => r?.pression_atm_afpap },
-      { label: 'Humidité RHUM',               unit: '%',     get: r => r?.humidite_rhum },
-      { label: 'ΔP filtre totale TFDP',       unit: 'mmH₂O', get: r => r?.dp_filtre_totale_tfdp },
-      { label: 'ΔP admis. comp. CSDP',        unit: 'mmH₂O', get: r => r?.dp_admis_comp_csdp },
-      { label: 'ΔP admission AFPCS',          unit: 'mmH₂O', get: r => r?.dp_admission_afpcs },
-      { label: 'Temp. tunnel TTIB-1',         unit: '°C',    get: r => r?.temp_tunnel_ttib1 },
-      { label: 'Temp. air atomisation',       unit: '°C',    get: r => r?.temp_air_atomisation },
-      { label: 'Vitesse turbine',             unit: 'RPM',   get: r => r?.vitesse_turbine_rpm },
-      { label: 'Position TMGV',              unit: 'Deg',   get: r => r?.position_tmgv_deg },
-      { label: 'Position IGV',               unit: 'Deg',   get: r => r?.position_igv_deg },
-      { label: 'Tension ligne',              unit: 'kV',    get: r => r?.tension_ligne_kv },
-    ],
-  },
-  {
-    title: 'CIRCUIT RÉFRIGÉRATION',
-    rows: [
-      { label: 'Temp. eau entrée aéro-réf WTAD', unit: '°C', get: r => r?.temp_entree_aeroref_wtad },
-      { label: 'Temp. eau sortie aéro-réf WTAD', unit: '°C', get: r => r?.temp_sortie_aeroref_wtad },
-      { label: 'Temp. patte turbine 1(G) WTTL-1', unit: '°C', get: r => r?.temp_patte_turbine1_wttl1 },
-      { label: 'Temp. patte turbine 2(D) WTTL-2', unit: '°C', get: r => r?.temp_patte_turbine2_wttl2 },
-    ],
-  },
-  {
-    title: 'HUILE DE GRAISSAGE',
-    rows: [
-      { label: 'Niveau bac à huile',              unit: 'mm',  get: r => r?.huile?.niveau_bac_huile_mm },
-      { label: 'Pression QAP 3',                  unit: 'bar', get: r => r?.huile?.pression_qap3_bar },
-      { label: 'Pression palier n°5 QGP',         unit: 'bar', get: r => r?.huile?.pression_palier5_qgp },
-      { label: 'Temp. collecteur LTTH',           unit: '°C',  get: r => r?.huile?.temp_collecteur_ltth },
-      { label: 'Temp. cuve à huile 1 LTOT1',     unit: '°C',  get: r => r?.huile?.temp_cuve1_ltot1 },
-      { label: 'Temp. cuve à huile 2 LTOT2',     unit: '°C',  get: r => r?.huile?.temp_cuve2_ltot2 },
-      { label: 'Temp. butée LTBT1-D',            unit: '°C',  get: r => r?.huile?.temp_butee_ltbt1d },
-      { label: 'T° retour palier n°1 LTB1-D',   unit: '°C',  get: r => r?.huile?.temp_palier1_ltb1d },
-      { label: 'T° retour palier n°2 LTB2-D',   unit: '°C',  get: r => r?.huile?.temp_palier2_ltb2d },
-      { label: 'T° retour palier n°3 LTB3-D',   unit: '°C',  get: r => r?.huile?.temp_palier3_ltb3d },
-      { label: 'T° retour palier n°4 LTTG1-D',  unit: '°C',  get: r => r?.huile?.temp_palier4_lttg1d },
-      { label: 'T° retour palier n°5 LTG2-D',   unit: '°C',  get: r => r?.huile?.temp_palier5_ltg2d },
-      { label: 'Press. pompe HP attelée HQP11',  unit: 'bar', get: r => r?.huile?.press_pompe_hp_attelee },
-      { label: 'Press. pompe HP électrique HQP12', unit: 'bar', get: r => r?.huile?.press_pompe_hp_elec },
-    ],
-  },
-  {
-    title: 'GÉNÉRATEUR',
-    rows: [
-      { label: 'Puissance active DVATT',       unit: 'MW',   get: r => r?.generateur?.puissance_active_mw },
-      { label: 'Puissance réactive DVAR',      unit: 'MVAr', get: r => r?.generateur?.puissance_reactive_mvar },
-      { label: 'Fréquence DF',                 unit: 'Hz',   get: r => r?.generateur?.frequence_hz },
-      { label: 'COS φ DPF',                   unit: '—',    get: r => r?.generateur?.cos_phi },
-      { label: 'Tension alternateur DVX',      unit: 'kV',   get: r => r?.generateur?.tension_alt_dvx_kv },
-      { label: 'Tension ligne SVLX',           unit: 'kV',   get: r => r?.generateur?.tension_svlx_kv },
-      { label: 'Tension excitation',           unit: 'V',    get: r => r?.generateur?.tension_excitation_v },
-      { label: 'Courant excitation',           unit: 'A',    get: r => r?.generateur?.courant_excitation_a },
-      { label: 'T° air froid A GCA1',          unit: '°C',   get: r => r?.generateur?.temp_air_froid_a_gca1 },
-      { label: 'T° air froid B GCA2',          unit: '°C',   get: r => r?.generateur?.temp_air_froid_b_gca2 },
-      { label: 'T° air chaud C GHA1',          unit: '°C',   get: r => r?.generateur?.temp_air_chaud_c_gha1 },
-      { label: 'T° air chaud D GHA2',          unit: '°C',   get: r => r?.generateur?.temp_air_chaud_d_gha2 },
-      ...['e_gst1','f_gst2','g_gst3','h_gst4','i_gst5','j_gst6','k_gst7','l_gst8','m_gst9'].map(k => ({
-        label: `T° stator ${k.toUpperCase()}`, unit: '°C', get: (r: any) => r?.generateur?.[`temp_stator_${k}`],
-      })),
-      { label: 'T° air excitation GEXT',      unit: '°C',   get: r => r?.generateur?.temp_air_excitation_gext },
-    ],
-  },
-  {
-    title: 'COMPRESSEUR & SKID GAZ',
-    rows: [
-      { label: 'Press. refoul. CPD',         unit: 'bar',  get: r => r?.press_refoul_cpd },
-      { label: 'Temp. entrée comp. CTIFR',   unit: '°C',   get: r => r?.temp_entree_comp_ctifr },
-      { label: 'Temp. sortie CTD',           unit: '°C',   get: r => r?.temp_sortie_ctd },
-      { label: 'Débit massique comp.',       unit: 'kg/s', get: r => r?.debit_massique_comp },
-      { label: 'Temp. gaz FTG-TKG',          unit: '°C',   get: r => r?.temp_gaz_ftg_tkg },
-      { label: 'Press. skid gaz FPGI',       unit: 'bar',  get: r => r?.press_skid_gaz_fpgi },
-      { label: 'Press. avant SRV FGUP',      unit: 'bar',  get: r => r?.press_avant_srv_fgup },
-      { label: 'Press. inter vanne FPG2',    unit: 'bar',  get: r => r?.press_inter_vanne_fpg2 },
-      { label: 'Débit massique FQGm',        unit: 'kg/s', get: r => r?.debit_massique_fqgm },
-      { label: 'Signal référence FSR',       unit: '%',    get: r => r?.signal_reference_fsr },
-    ],
-  },
-  {
-    title: 'VIBRATIONS',
-    rows: [
-      { label: 'Palier 1 BB1',    unit: 'mm/s', get: r => r?.vibrations?.palier1_bb1 },
-      { label: 'Palier 1 BB2',    unit: 'mm/s', get: r => r?.vibrations?.palier1_bb2 },
-      { label: 'Palier 2 BB3',    unit: 'mm/s', get: r => r?.vibrations?.palier2_bb3 },
-      { label: 'Palier 2 BB4',    unit: 'mm/s', get: r => r?.vibrations?.palier2_bb4 },
-      { label: 'Palier 3 BB5',    unit: 'mm/s', get: r => r?.vibrations?.palier3_bb5 },
-      { label: 'Palier 4 BB10',   unit: 'mm/s', get: r => r?.vibrations?.palier4_bb10 },
-      { label: 'Palier 4 BB11',   unit: 'mm/s', get: r => r?.vibrations?.palier4_bb11 },
-      { label: 'Palier 1 BB12',   unit: 'mm/s', get: r => r?.vibrations?.palier1_bb12 },
-      { label: 'Vibration maxi',  unit: 'mm/s', get: r => r?.vibrations?.vibration_maxi },
-    ],
-  },
-  {
-    title: 'ÉCHAPPEMENT',
-    rows: [
-      { label: 'TTXM moyenne',  unit: '°C', get: r => r?.echappement?.ttxm_moyenne },
-      { label: 'TTXSPL écart',  unit: '°C', get: r => r?.echappement?.ttxspl_ecart },
-      { label: 'TTXSP1',        unit: '°C', get: r => r?.echappement?.ttxsp1 },
-      { label: 'TTXSP2',        unit: '°C', get: r => r?.echappement?.ttxsp2 },
-      { label: 'TTXSP3',        unit: '°C', get: r => r?.echappement?.ttxsp3 },
-      ...Array.from({length:24},(_,i)=>String(i+1).padStart(2,'0')).map(n => ({
-        label: `TTXD-${n}`, unit: '°C', get: (r: any) => r?.echappement?.[`ttxd_${n}`],
-      })),
-      { label: 'Spread calculé', unit: '°C', get: r => r?.echappement?.spread_calcule },
-    ],
-  },
-  {
-    title: 'MÉTAL BLANC',
-    rows: [
-      ...['btta1_2','btta1_5','btta1_8','btti1_2','btti1_5','btti1_9',
-          'btj1_1','btj1_2','btj2_1','btj2_2','btj3_1','btj3_2','btgj1_1_p4','btgj1_1_p5',
-          'ttws1fi1','ttws1fi2','ttws1_01','ttws1_02',
-          'ttws2f01','ttws2f02','ttws2a01','ttws2a02',
-          'ttws3f01','ttws3f02','ttws3a01','ttws3a02'].map(k => ({
-        label: k.toUpperCase(), unit: '°C', get: (r: any) => r?.metal_blanc?.[k],
-      })),
-    ],
-  },
-];
+/** Sections d'affichage construites depuis le catalogue de la centrale. */
+function toSections(params: ParametreReleve[]): FSection[] {
+  return groupBySection(params).map(({ section, params: ps }) => ({
+    title: section.toUpperCase(),
+    rows: ps.map((p) => ({ label: p.libelle, unit: p.unite || '—', get: (r: any) => getParamValue(r, p) })),
+  }));
+}
 
 // ─── Page principale ─────────────────────────────────────────────────────────
 type ChartTarget = { label: string; unit: string; get: (r: any) => any; source: 'op' | 'bloc' };
@@ -260,6 +37,10 @@ type ChartTarget = { label: string; unit: string; get: (r: any) => any; source: 
 export default function RelevesDuJour() {
   const { selectedDate, setSelectedDate } = useSelectedDate();
   const [activeTab, setActiveTab] = useState<'op' | 'bloc'>('op');
+  const { params: opParams } = useCatalogue('operateur');
+  const { params: blocParams } = useCatalogue('bloc');
+  const opSections = useMemo(() => toSections(opParams), [opParams]);
+  const blocSections = useMemo(() => toSections(blocParams), [blocParams]);
   const [chartTarget, setChartTarget] = useState<ChartTarget | null>(null);
   const [rangeFrom, setRangeFrom] = useState('');
   const [rangeTo, setRangeTo] = useState('');
@@ -378,7 +159,7 @@ export default function RelevesDuJour() {
                   </tr>
                 </thead>
                 <tbody>
-                  {OP_SECTIONS.map(section => (
+                  {opSections.map(section => (
                     <>
                       {/* Ligne de titre de section */}
                       <tr key={section.title} className="bg-slate-700/40">
@@ -514,7 +295,7 @@ export default function RelevesDuJour() {
                   </tr>
                 </thead>
                 <tbody>
-                  {BLOC_SECTIONS.map(section => (
+                  {blocSections.map(section => (
                     <>
                       <tr key={section.title} className="bg-slate-700/40">
                         <td colSpan={2 + SLOT_HOURS.length}

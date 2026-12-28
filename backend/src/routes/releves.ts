@@ -17,6 +17,29 @@ router.use(guardWrites(async (req, [kind, id]) => {
   return null;
 }));
 
+/**
+ * Valeurs des paramètres ajoutés au catalogue par l'administrateur (colonne JSON
+ * `valeurs`) : objet plat code → nombre | texte | null. Tout le reste est ignoré.
+ */
+function cleanValeurs(v: unknown): Record<string, number | string | null> {
+  const out: Record<string, number | string | null> = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (!/^[a-z0-9_]{1,80}$/.test(k)) continue;
+    if (val === null || val === '') out[k] = null;
+    else if (typeof val === 'number' && Number.isFinite(val)) out[k] = val;
+    else if (typeof val === 'string') out[k] = val.slice(0, 500);
+  }
+  return out;
+}
+
+router.use((req, _res, next) => {
+  if ((req.method === 'POST' || req.method === 'PUT') && req.body && 'valeurs' in req.body) {
+    req.body.valeurs = cleanValeurs(req.body.valeurs);
+  }
+  next();
+});
+
 /** Filtre lecture par turbine consultée (toutes les turbines si aucune n'est précisée). */
 function turbineFilter(req: any) {
   const t = viewTurbineId(req);

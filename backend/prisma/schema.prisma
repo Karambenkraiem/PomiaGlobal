@@ -159,6 +159,7 @@ model Centrale {
   defauts      MaterielDefectueux[]
   essais       EssaiConfig[]
   consignes    Consigne[]
+  parametres   ParametreReleve[]
 
   @@map("centrales")
 }
@@ -173,15 +174,55 @@ model Turbine {
   cree_le     DateTime @default(now()) @db.Timestamptz(6)
   modifie_le  DateTime @default(now()) @db.Timestamptz(6)
 
-  centrale     Centrale               @relation(fields: [centrale_id], references: [id])
+  centrale     Centrale                    @relation(fields: [centrale_id], references: [id])
   releves_bloc RelevesChefBloc[]
   releves_op   RelevesOperateur[]
   compteurs    CompteursJournaliers[]
   manouvres    Manouvre[]
+  exclusions   ParametreTurbineExclusion[]
 
   @@unique([centrale_id, code])
   @@unique([centrale_id, nom])
   @@map("turbines")
+}
+
+// Catalogue des paramètres de relevé, configurable par l'administrateur pour chaque
+// centrale. Un paramètre « standard » correspond à une colonne historique (code =
+// chemin, ex. generateur.puissance_active_mw) ; les autres sont stockés dans la
+// colonne JSON valeurs du relevé.
+model ParametreReleve {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  centrale_id String   @db.Uuid
+  formulaire  String   @db.VarChar(20)
+  section     String   @db.VarChar(100)
+  code        String   @db.VarChar(80)
+  libelle     String   @db.VarChar(150)
+  unite       String?  @db.VarChar(20)
+  type        String   @default("nombre") @db.VarChar(20)
+  options     Json     @default("[]")
+  ordre       Int      @default(0)
+  standard    Boolean  @default(false)
+  actif       Boolean  @default(true)
+  cree_le     DateTime @default(now()) @db.Timestamptz(6)
+  modifie_le  DateTime @default(now()) @db.Timestamptz(6)
+
+  centrale   Centrale                    @relation(fields: [centrale_id], references: [id], onDelete: Cascade)
+  exclusions ParametreTurbineExclusion[]
+
+  @@unique([centrale_id, formulaire, code])
+  @@map("parametres_releve")
+}
+
+// Paramètre non applicable à une turbine donnée (masqué dans sa saisie).
+model ParametreTurbineExclusion {
+  parametre_id String @db.Uuid
+  turbine_id   String @db.Uuid
+
+  parametre ParametreReleve @relation(fields: [parametre_id], references: [id], onDelete: Cascade)
+  turbine   Turbine         @relation(fields: [turbine_id], references: [id], onDelete: Cascade)
+
+  @@id([parametre_id, turbine_id])
+  @@map("parametres_turbine_exclusions")
 }
 
 model Utilisateur {
@@ -196,25 +237,25 @@ model Utilisateur {
   cree_le           DateTime        @default(now()) @db.Timestamptz(6)
   modifie_le        DateTime        @default(now()) @db.Timestamptz(6)
 
-  centrale              Centrale?         @relation(fields: [centrale_id], references: [id])
+  centrale Centrale? @relation(fields: [centrale_id], references: [id])
 
-  journeesValideesBloc  Journee[]         @relation("ValideBlocPar")
-  journeesValideesQuart Journee[]         @relation("ValideQuartPar")
-  postesChefQuart       Poste[]           @relation("ChefQuart")
-  postesChefBloc        Poste[]           @relation("ChefBloc")
-  postesOp1             Poste[]           @relation("Operateur1")
-  postesOp2             Poste[]           @relation("Operateur2")
-  releves_bloc          RelevesChefBloc[]
-  releves_op            RelevesOperateur[]
-  manouvres             Manouvre[]
-  seuilsModifies        SeuilAlarme[]
-  defautsCommentes      MaterielDefectueux[] @relation("CommentaireAuteur")
-  essaisEffectues       EssaiInstance[]      @relation("EssaiExecutant")
-  messagesEnvoyes       Message[]            @relation("MessagesEnvoyes")
-  messagesRecus         Message[]            @relation("MessagesRecus")
-  consignesCreees       Consigne[]
-  reclamationsDemandees Reclamation[]            @relation("ReclamationDemandeur")
-  reclamationsCloturees Reclamation[]            @relation("ReclamationCloture")
+  journeesValideesBloc   Journee[]                @relation("ValideBlocPar")
+  journeesValideesQuart  Journee[]                @relation("ValideQuartPar")
+  postesChefQuart        Poste[]                  @relation("ChefQuart")
+  postesChefBloc         Poste[]                  @relation("ChefBloc")
+  postesOp1              Poste[]                  @relation("Operateur1")
+  postesOp2              Poste[]                  @relation("Operateur2")
+  releves_bloc           RelevesChefBloc[]
+  releves_op             RelevesOperateur[]
+  manouvres              Manouvre[]
+  seuilsModifies         SeuilAlarme[]
+  defautsCommentes       MaterielDefectueux[]     @relation("CommentaireAuteur")
+  essaisEffectues        EssaiInstance[]          @relation("EssaiExecutant")
+  messagesEnvoyes        Message[]                @relation("MessagesEnvoyes")
+  messagesRecus          Message[]                @relation("MessagesRecus")
+  consignesCreees        Consigne[]
+  reclamationsDemandees  Reclamation[]            @relation("ReclamationDemandeur")
+  reclamationsCloturees  Reclamation[]            @relation("ReclamationCloture")
   reclamationsCommentees ReclamationCommentaire[]
 
   @@map("utilisateurs")
@@ -233,9 +274,9 @@ model Journee {
   transmis_le           DateTime?     @db.Timestamptz(6)
   cree_le               DateTime      @default(now()) @db.Timestamptz(6)
 
-  centrale         Centrale?          @relation(fields: [centrale_id], references: [id])
-  valideBlocUser   Utilisateur?       @relation("ValideBlocPar", fields: [valide_bloc_par], references: [id])
-  valideQuartUser  Utilisateur?       @relation("ValideQuartPar", fields: [valide_quart_par], references: [id])
+  centrale         Centrale?              @relation(fields: [centrale_id], references: [id])
+  valideBlocUser   Utilisateur?           @relation("ValideBlocPar", fields: [valide_bloc_par], references: [id])
+  valideQuartUser  Utilisateur?           @relation("ValideQuartPar", fields: [valide_quart_par], references: [id])
   postes           Poste[]
   releves_bloc     RelevesChefBloc[]
   releves_op       RelevesOperateur[]
@@ -262,11 +303,11 @@ model Poste {
   operateur2_id String?        @db.Uuid
   statut        StatutPoste    @default(en_cours)
 
-  journee     Journee          @relation(fields: [journee_id], references: [id], onDelete: Cascade)
-  chefQuart   Utilisateur?     @relation("ChefQuart", fields: [chef_quart_id], references: [id])
-  chefBloc    Utilisateur?     @relation("ChefBloc", fields: [chef_bloc_id], references: [id])
-  operateur1  Utilisateur?     @relation("Operateur1", fields: [operateur1_id], references: [id])
-  operateur2  Utilisateur?     @relation("Operateur2", fields: [operateur2_id], references: [id])
+  journee      Journee            @relation(fields: [journee_id], references: [id], onDelete: Cascade)
+  chefQuart    Utilisateur?       @relation("ChefQuart", fields: [chef_quart_id], references: [id])
+  chefBloc     Utilisateur?       @relation("ChefBloc", fields: [chef_bloc_id], references: [id])
+  operateur1   Utilisateur?       @relation("Operateur1", fields: [operateur1_id], references: [id])
+  operateur2   Utilisateur?       @relation("Operateur2", fields: [operateur2_id], references: [id])
   releves_bloc RelevesChefBloc[]
   releves_op   RelevesOperateur[]
   manouvres    Manouvre[]
@@ -277,46 +318,47 @@ model Poste {
 }
 
 model RelevesChefBloc {
-  id                        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  journee_id                String    @db.Uuid
-  poste_id                  String?   @db.Uuid
-  turbine_id                String?   @db.Uuid
-  saisi_par                 String    @db.Uuid
-  heure_releve              DateTime  @db.Timestamptz(6)
-  temp_ambiante_ctim        Decimal?  @db.Decimal(6, 2)
-  pression_atm_afpap        Decimal?  @db.Decimal(8, 2)
-  humidite_rhum             Decimal?  @db.Decimal(5, 2)
-  dp_filtre_totale_tfdp     Decimal?  @db.Decimal(7, 2)
-  dp_admis_comp_csdp        Decimal?  @db.Decimal(7, 2)
-  dp_admission_afpcs        Decimal?  @db.Decimal(7, 2)
-  temp_tunnel_ttib1         Decimal?  @db.Decimal(6, 2)
-  temp_air_atomisation      Decimal?  @db.Decimal(6, 2)
-  vitesse_turbine_rpm       Decimal?  @db.Decimal(8, 2)
-  position_tmgv_deg         Decimal?  @db.Decimal(6, 3)
-  position_igv_deg          Decimal?  @db.Decimal(6, 3)
-  tension_ligne_kv          Decimal?  @db.Decimal(7, 3)
-  temp_entree_aeroref_wtad  Decimal?  @db.Decimal(6, 2)
-  temp_sortie_aeroref_wtad  Decimal?  @db.Decimal(6, 2)
-  temp_patte_turbine1_wttl1 Decimal?  @db.Decimal(6, 2)
-  temp_patte_turbine2_wttl2 Decimal?  @db.Decimal(6, 2)
-  temp_gaz_ftg_tkg          Decimal?  @db.Decimal(6, 2)
-  press_skid_gaz_fpgi       Decimal?  @db.Decimal(7, 3)
-  press_avant_srv_fgup      Decimal?  @db.Decimal(7, 3)
-  press_inter_vanne_fpg2    Decimal?  @db.Decimal(7, 3)
-  debit_massique_fqgm       Decimal?  @db.Decimal(8, 3)
-  signal_reference_fsr      Decimal?  @db.Decimal(6, 2)
-  press_refoul_cpd          Decimal?  @db.Decimal(7, 3)
-  temp_entree_comp_ctifr    Decimal?  @db.Decimal(6, 2)
-  temp_sortie_ctd           Decimal?  @db.Decimal(6, 2)
-  debit_massique_comp       Decimal?  @db.Decimal(8, 3)
-  synced                    Boolean   @default(false)
-  deverrouille              Boolean   @default(false)
-  cree_le                   DateTime  @default(now()) @db.Timestamptz(6)
+  id                        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  journee_id                String   @db.Uuid
+  poste_id                  String?  @db.Uuid
+  turbine_id                String?  @db.Uuid
+  saisi_par                 String   @db.Uuid
+  heure_releve              DateTime @db.Timestamptz(6)
+  temp_ambiante_ctim        Decimal? @db.Decimal(6, 2)
+  pression_atm_afpap        Decimal? @db.Decimal(8, 2)
+  humidite_rhum             Decimal? @db.Decimal(5, 2)
+  dp_filtre_totale_tfdp     Decimal? @db.Decimal(7, 2)
+  dp_admis_comp_csdp        Decimal? @db.Decimal(7, 2)
+  dp_admission_afpcs        Decimal? @db.Decimal(7, 2)
+  temp_tunnel_ttib1         Decimal? @db.Decimal(6, 2)
+  temp_air_atomisation      Decimal? @db.Decimal(6, 2)
+  vitesse_turbine_rpm       Decimal? @db.Decimal(8, 2)
+  position_tmgv_deg         Decimal? @db.Decimal(6, 3)
+  position_igv_deg          Decimal? @db.Decimal(6, 3)
+  tension_ligne_kv          Decimal? @db.Decimal(7, 3)
+  temp_entree_aeroref_wtad  Decimal? @db.Decimal(6, 2)
+  temp_sortie_aeroref_wtad  Decimal? @db.Decimal(6, 2)
+  temp_patte_turbine1_wttl1 Decimal? @db.Decimal(6, 2)
+  temp_patte_turbine2_wttl2 Decimal? @db.Decimal(6, 2)
+  temp_gaz_ftg_tkg          Decimal? @db.Decimal(6, 2)
+  press_skid_gaz_fpgi       Decimal? @db.Decimal(7, 3)
+  press_avant_srv_fgup      Decimal? @db.Decimal(7, 3)
+  press_inter_vanne_fpg2    Decimal? @db.Decimal(7, 3)
+  debit_massique_fqgm       Decimal? @db.Decimal(8, 3)
+  signal_reference_fsr      Decimal? @db.Decimal(6, 2)
+  press_refoul_cpd          Decimal? @db.Decimal(7, 3)
+  temp_entree_comp_ctifr    Decimal? @db.Decimal(6, 2)
+  temp_sortie_ctd           Decimal? @db.Decimal(6, 2)
+  debit_massique_comp       Decimal? @db.Decimal(8, 3)
+  valeurs                   Json     @default("{}")
+  synced                    Boolean  @default(false)
+  deverrouille              Boolean  @default(false)
+  cree_le                   DateTime @default(now()) @db.Timestamptz(6)
 
-  journee     Journee              @relation(fields: [journee_id], references: [id], onDelete: Cascade)
-  poste       Poste?               @relation(fields: [poste_id], references: [id])
-  turbine     Turbine?             @relation(fields: [turbine_id], references: [id])
-  saiseur     Utilisateur          @relation(fields: [saisi_par], references: [id])
+  journee     Journee             @relation(fields: [journee_id], references: [id], onDelete: Cascade)
+  poste       Poste?              @relation(fields: [poste_id], references: [id])
+  turbine     Turbine?            @relation(fields: [turbine_id], references: [id])
+  saiseur     Utilisateur         @relation(fields: [saisi_par], references: [id])
   generateur  RelevesGenerateur?
   huile       RelevesHuile?
   vibrations  RelevesVibrations?
@@ -328,29 +370,29 @@ model RelevesChefBloc {
 }
 
 model RelevesGenerateur {
-  id                      String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  releve_id               String   @unique @db.Uuid
-  puissance_active_mw     Decimal? @db.Decimal(7, 2)
-  puissance_reactive_mvar Decimal? @db.Decimal(7, 2)
-  frequence_hz            Decimal? @db.Decimal(6, 3)
-  cos_phi                 Decimal? @db.Decimal(5, 3)
-  tension_alt_dvx_kv      Decimal? @db.Decimal(7, 3)
-  tension_svlx_kv         Decimal? @db.Decimal(7, 3)
-  tension_excitation_v    Decimal? @db.Decimal(8, 2)
-  courant_excitation_a    Decimal? @db.Decimal(8, 2)
-  temp_air_froid_a_gca1   Decimal? @db.Decimal(6, 2)
-  temp_air_froid_b_gca2   Decimal? @db.Decimal(6, 2)
-  temp_air_chaud_c_gha1   Decimal? @db.Decimal(6, 2)
-  temp_air_chaud_d_gha2   Decimal? @db.Decimal(6, 2)
-  temp_stator_e_gst1      Decimal? @db.Decimal(6, 2)
-  temp_stator_f_gst2      Decimal? @db.Decimal(6, 2)
-  temp_stator_g_gst3      Decimal? @db.Decimal(6, 2)
-  temp_stator_h_gst4      Decimal? @db.Decimal(6, 2)
-  temp_stator_i_gst5      Decimal? @db.Decimal(6, 2)
-  temp_stator_j_gst6      Decimal? @db.Decimal(6, 2)
-  temp_stator_k_gst7      Decimal? @db.Decimal(6, 2)
-  temp_stator_l_gst8      Decimal? @db.Decimal(6, 2)
-  temp_stator_m_gst9      Decimal? @db.Decimal(6, 2)
+  id                       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  releve_id                String   @unique @db.Uuid
+  puissance_active_mw      Decimal? @db.Decimal(7, 2)
+  puissance_reactive_mvar  Decimal? @db.Decimal(7, 2)
+  frequence_hz             Decimal? @db.Decimal(6, 3)
+  cos_phi                  Decimal? @db.Decimal(5, 3)
+  tension_alt_dvx_kv       Decimal? @db.Decimal(7, 3)
+  tension_svlx_kv          Decimal? @db.Decimal(7, 3)
+  tension_excitation_v     Decimal? @db.Decimal(8, 2)
+  courant_excitation_a     Decimal? @db.Decimal(8, 2)
+  temp_air_froid_a_gca1    Decimal? @db.Decimal(6, 2)
+  temp_air_froid_b_gca2    Decimal? @db.Decimal(6, 2)
+  temp_air_chaud_c_gha1    Decimal? @db.Decimal(6, 2)
+  temp_air_chaud_d_gha2    Decimal? @db.Decimal(6, 2)
+  temp_stator_e_gst1       Decimal? @db.Decimal(6, 2)
+  temp_stator_f_gst2       Decimal? @db.Decimal(6, 2)
+  temp_stator_g_gst3       Decimal? @db.Decimal(6, 2)
+  temp_stator_h_gst4       Decimal? @db.Decimal(6, 2)
+  temp_stator_i_gst5       Decimal? @db.Decimal(6, 2)
+  temp_stator_j_gst6       Decimal? @db.Decimal(6, 2)
+  temp_stator_k_gst7       Decimal? @db.Decimal(6, 2)
+  temp_stator_l_gst8       Decimal? @db.Decimal(6, 2)
+  temp_stator_m_gst9       Decimal? @db.Decimal(6, 2)
   temp_air_excitation_gext Decimal? @db.Decimal(6, 2)
 
   releve RelevesChefBloc @relation(fields: [releve_id], references: [id], onDelete: Cascade)
@@ -439,34 +481,34 @@ model RelevesEchappement {
 }
 
 model RelevesMetalBlanc {
-  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  releve_id String   @unique @db.Uuid
-  btta1_2   Decimal? @db.Decimal(6, 2)
-  btta1_5   Decimal? @db.Decimal(6, 2)
-  btta1_8   Decimal? @db.Decimal(6, 2)
-  btti1_2   Decimal? @db.Decimal(6, 2)
-  btti1_5   Decimal? @db.Decimal(6, 2)
-  btti1_9   Decimal? @db.Decimal(6, 2)
-  btj1_1    Decimal? @db.Decimal(6, 2)
-  btj1_2    Decimal? @db.Decimal(6, 2)
-  btj2_1    Decimal? @db.Decimal(6, 2)
-  btj2_2    Decimal? @db.Decimal(6, 2)
-  btj3_1    Decimal? @db.Decimal(6, 2)
-  btj3_2    Decimal? @db.Decimal(6, 2)
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  releve_id  String   @unique @db.Uuid
+  btta1_2    Decimal? @db.Decimal(6, 2)
+  btta1_5    Decimal? @db.Decimal(6, 2)
+  btta1_8    Decimal? @db.Decimal(6, 2)
+  btti1_2    Decimal? @db.Decimal(6, 2)
+  btti1_5    Decimal? @db.Decimal(6, 2)
+  btti1_9    Decimal? @db.Decimal(6, 2)
+  btj1_1     Decimal? @db.Decimal(6, 2)
+  btj1_2     Decimal? @db.Decimal(6, 2)
+  btj2_1     Decimal? @db.Decimal(6, 2)
+  btj2_2     Decimal? @db.Decimal(6, 2)
+  btj3_1     Decimal? @db.Decimal(6, 2)
+  btj3_2     Decimal? @db.Decimal(6, 2)
   btgj1_1_p4 Decimal? @db.Decimal(6, 2)
   btgj1_1_p5 Decimal? @db.Decimal(6, 2)
-  ttws1fi1  Decimal? @db.Decimal(6, 2)
-  ttws1fi2  Decimal? @db.Decimal(6, 2)
-  ttws1_01  Decimal? @db.Decimal(6, 2)
-  ttws1_02  Decimal? @db.Decimal(6, 2)
-  ttws2f01  Decimal? @db.Decimal(6, 2)
-  ttws2f02  Decimal? @db.Decimal(6, 2)
-  ttws2a01  Decimal? @db.Decimal(6, 2)
-  ttws2a02  Decimal? @db.Decimal(6, 2)
-  ttws3f01  Decimal? @db.Decimal(6, 2)
-  ttws3f02  Decimal? @db.Decimal(6, 2)
-  ttws3a01  Decimal? @db.Decimal(6, 2)
-  ttws3a02  Decimal? @db.Decimal(6, 2)
+  ttws1fi1   Decimal? @db.Decimal(6, 2)
+  ttws1fi2   Decimal? @db.Decimal(6, 2)
+  ttws1_01   Decimal? @db.Decimal(6, 2)
+  ttws1_02   Decimal? @db.Decimal(6, 2)
+  ttws2f01   Decimal? @db.Decimal(6, 2)
+  ttws2f02   Decimal? @db.Decimal(6, 2)
+  ttws2a01   Decimal? @db.Decimal(6, 2)
+  ttws2a02   Decimal? @db.Decimal(6, 2)
+  ttws3f01   Decimal? @db.Decimal(6, 2)
+  ttws3f02   Decimal? @db.Decimal(6, 2)
+  ttws3a01   Decimal? @db.Decimal(6, 2)
+  ttws3a02   Decimal? @db.Decimal(6, 2)
 
   releve RelevesChefBloc @relation(fields: [releve_id], references: [id], onDelete: Cascade)
 
@@ -534,6 +576,7 @@ model RelevesOperateur {
   gasoil_0h_l                 Decimal? @db.Decimal(10, 2)
   gasoil_24h_l                Decimal? @db.Decimal(10, 2)
   consignes_particulieres     String?  @db.Text
+  valeurs                     Json     @default("{}")
   synced                      Boolean  @default(false)
   deverrouille                Boolean  @default(false)
   cree_le                     DateTime @default(now()) @db.Timestamptz(6)
@@ -548,67 +591,67 @@ model RelevesOperateur {
 }
 
 model CompteursJournaliers {
-  id                   String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  journee_id           String          @db.Uuid
-  turbine_id           String?         @db.Uuid
-  energie_active_00h   Decimal?        @db.Decimal(12, 3)
-  energie_active_07h   Decimal?        @db.Decimal(12, 3)
-  energie_active_18h   Decimal?        @db.Decimal(12, 3)
-  energie_active_22h   Decimal?        @db.Decimal(12, 3)
-  energie_active_24h   Decimal?        @db.Decimal(12, 3)
-  reactif_fourni_00h   Decimal?        @db.Decimal(12, 3)
-  reactif_fourni_07h   Decimal?        @db.Decimal(12, 3)
-  reactif_fourni_18h   Decimal?        @db.Decimal(12, 3)
-  reactif_fourni_22h   Decimal?        @db.Decimal(12, 3)
-  reactif_fourni_24h   Decimal?        @db.Decimal(12, 3)
-  reactif_absorbe_00h  Decimal?        @db.Decimal(12, 3)
-  reactif_absorbe_07h  Decimal?        @db.Decimal(12, 3)
-  reactif_absorbe_18h  Decimal?        @db.Decimal(12, 3)
-  reactif_absorbe_22h  Decimal?        @db.Decimal(12, 3)
-  reactif_absorbe_24h  Decimal?        @db.Decimal(12, 3)
-  auxiliaires_00h      Decimal?        @db.Decimal(12, 3)
-  auxiliaires_07h      Decimal?        @db.Decimal(12, 3)
-  auxiliaires_18h      Decimal?        @db.Decimal(12, 3)
-  auxiliaires_22h      Decimal?        @db.Decimal(12, 3)
-  auxiliaires_24h      Decimal?        @db.Decimal(12, 3)
-  gaz_00h_nm3          Decimal?        @db.Decimal(14, 2)
-  gaz_24h_nm3          Decimal?        @db.Decimal(14, 2)
-  gasoil_00h_l         Decimal?        @db.Decimal(10, 2)
-  gasoil_07h_l         Decimal?        @db.Decimal(10, 2)
-  gasoil_18h_l         Decimal?        @db.Decimal(10, 2)
-  gasoil_22h_l         Decimal?        @db.Decimal(10, 2)
-  gasoil_24h_l         Decimal?        @db.Decimal(10, 2)
-  h_flamme_00h         Decimal?        @db.Decimal(8, 1)
-  h_flamme_24h         Decimal?        @db.Decimal(8, 1)
-  h_pms_00h            Decimal?        @db.Decimal(8, 1)
-  h_pms_24h            Decimal?        @db.Decimal(8, 1)
-  h_gaz_00h            Decimal?        @db.Decimal(8, 1)
-  h_gaz_24h            Decimal?        @db.Decimal(8, 1)
-  h_gasoil_00h         Decimal?        @db.Decimal(8, 1)
-  h_gasoil_24h         Decimal?        @db.Decimal(8, 1)
-  dem_manuel_00h       Int?
-  dem_manuel_24h       Int?
-  dem_total_00h        Int?
-  dem_total_24h        Int?
-  dem_rapide_00h       Int?
-  dem_rapide_24h       Int?
-  allumage_00h         Int?
-  allumage_24h         Int?
-  declenchement_00h    Int?
-  declenchement_24h    Int?
-  energie_jour_mwh     Decimal?        @db.Decimal(10, 3)
-  energie_pointe_mwh   Decimal?        @db.Decimal(10, 3)
-  energie_nuit_mwh     Decimal?        @db.Decimal(10, 3)
-  puissance_max_mw     Decimal?        @db.Decimal(7, 2)
-  heure_puissance_max  String?         @db.VarChar(6)
-  temp_amb_puissance_max Decimal?      @db.Decimal(5, 1)
-  nature_puissance_max NaturePuissance?
-  conso_aux_couplage   Decimal?        @db.Decimal(12, 3)
-  conso_aux_decouplage Decimal?        @db.Decimal(12, 3)
-  conso_aux_cycles     Json            @default("[]")
-  aux_gre_couplage     Decimal?        @db.Decimal(12, 3)
-  aux_gre_decouplage   Decimal?        @db.Decimal(12, 3)
-  cree_le              DateTime        @default(now()) @db.Timestamptz(6)
+  id                     String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  journee_id             String           @db.Uuid
+  turbine_id             String?          @db.Uuid
+  energie_active_00h     Decimal?         @db.Decimal(12, 3)
+  energie_active_07h     Decimal?         @db.Decimal(12, 3)
+  energie_active_18h     Decimal?         @db.Decimal(12, 3)
+  energie_active_22h     Decimal?         @db.Decimal(12, 3)
+  energie_active_24h     Decimal?         @db.Decimal(12, 3)
+  reactif_fourni_00h     Decimal?         @db.Decimal(12, 3)
+  reactif_fourni_07h     Decimal?         @db.Decimal(12, 3)
+  reactif_fourni_18h     Decimal?         @db.Decimal(12, 3)
+  reactif_fourni_22h     Decimal?         @db.Decimal(12, 3)
+  reactif_fourni_24h     Decimal?         @db.Decimal(12, 3)
+  reactif_absorbe_00h    Decimal?         @db.Decimal(12, 3)
+  reactif_absorbe_07h    Decimal?         @db.Decimal(12, 3)
+  reactif_absorbe_18h    Decimal?         @db.Decimal(12, 3)
+  reactif_absorbe_22h    Decimal?         @db.Decimal(12, 3)
+  reactif_absorbe_24h    Decimal?         @db.Decimal(12, 3)
+  auxiliaires_00h        Decimal?         @db.Decimal(12, 3)
+  auxiliaires_07h        Decimal?         @db.Decimal(12, 3)
+  auxiliaires_18h        Decimal?         @db.Decimal(12, 3)
+  auxiliaires_22h        Decimal?         @db.Decimal(12, 3)
+  auxiliaires_24h        Decimal?         @db.Decimal(12, 3)
+  gaz_00h_nm3            Decimal?         @db.Decimal(14, 2)
+  gaz_24h_nm3            Decimal?         @db.Decimal(14, 2)
+  gasoil_00h_l           Decimal?         @db.Decimal(10, 2)
+  gasoil_07h_l           Decimal?         @db.Decimal(10, 2)
+  gasoil_18h_l           Decimal?         @db.Decimal(10, 2)
+  gasoil_22h_l           Decimal?         @db.Decimal(10, 2)
+  gasoil_24h_l           Decimal?         @db.Decimal(10, 2)
+  h_flamme_00h           Decimal?         @db.Decimal(8, 1)
+  h_flamme_24h           Decimal?         @db.Decimal(8, 1)
+  h_pms_00h              Decimal?         @db.Decimal(8, 1)
+  h_pms_24h              Decimal?         @db.Decimal(8, 1)
+  h_gaz_00h              Decimal?         @db.Decimal(8, 1)
+  h_gaz_24h              Decimal?         @db.Decimal(8, 1)
+  h_gasoil_00h           Decimal?         @db.Decimal(8, 1)
+  h_gasoil_24h           Decimal?         @db.Decimal(8, 1)
+  dem_manuel_00h         Int?
+  dem_manuel_24h         Int?
+  dem_total_00h          Int?
+  dem_total_24h          Int?
+  dem_rapide_00h         Int?
+  dem_rapide_24h         Int?
+  allumage_00h           Int?
+  allumage_24h           Int?
+  declenchement_00h      Int?
+  declenchement_24h      Int?
+  energie_jour_mwh       Decimal?         @db.Decimal(10, 3)
+  energie_pointe_mwh     Decimal?         @db.Decimal(10, 3)
+  energie_nuit_mwh       Decimal?         @db.Decimal(10, 3)
+  puissance_max_mw       Decimal?         @db.Decimal(7, 2)
+  heure_puissance_max    String?          @db.VarChar(6)
+  temp_amb_puissance_max Decimal?         @db.Decimal(5, 1)
+  nature_puissance_max   NaturePuissance?
+  conso_aux_couplage     Decimal?         @db.Decimal(12, 3)
+  conso_aux_decouplage   Decimal?         @db.Decimal(12, 3)
+  conso_aux_cycles       Json             @default("[]")
+  aux_gre_couplage       Decimal?         @db.Decimal(12, 3)
+  aux_gre_decouplage     Decimal?         @db.Decimal(12, 3)
+  cree_le                DateTime         @default(now()) @db.Timestamptz(6)
 
   journee Journee  @relation(fields: [journee_id], references: [id], onDelete: Cascade)
   turbine Turbine? @relation(fields: [turbine_id], references: [id])
@@ -629,26 +672,26 @@ model Manouvre {
   feuille_numero Int          @default(1) @db.SmallInt
   cree_le        DateTime     @default(now()) @db.Timestamptz(6)
 
-  journee Journee      @relation(fields: [journee_id], references: [id], onDelete: Cascade)
-  poste   Poste?       @relation(fields: [poste_id], references: [id])
-  turbine Turbine?     @relation(fields: [turbine_id], references: [id])
-  saiseur Utilisateur  @relation(fields: [saisi_par], references: [id])
+  journee Journee     @relation(fields: [journee_id], references: [id], onDelete: Cascade)
+  poste   Poste?      @relation(fields: [poste_id], references: [id])
+  turbine Turbine?    @relation(fields: [turbine_id], references: [id])
+  saiseur Utilisateur @relation(fields: [saisi_par], references: [id])
 
   @@map("manouvres")
 }
 
 model Alarme {
-  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  journee_id String    @db.Uuid
-  poste_id   String?   @db.Uuid
-  tag        String?   @db.VarChar(50)
-  designation String   @db.Text
-  equipement String?   @db.VarChar(100)
-  heure      DateTime? @db.Timestamptz(6)
-  origine    String    @default("HMI") @db.VarChar(20)
-  repetitive Boolean   @default(false)
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  journee_id          String    @db.Uuid
+  poste_id            String?   @db.Uuid
+  tag                 String?   @db.VarChar(50)
+  designation         String    @db.Text
+  equipement          String?   @db.VarChar(100)
+  heure               DateTime? @db.Timestamptz(6)
+  origine             String    @default("HMI") @db.VarChar(20)
+  repetitive          Boolean   @default(false)
   premiere_apparition DateTime? @db.Date
-  cree_le    DateTime  @default(now()) @db.Timestamptz(6)
+  cree_le             DateTime  @default(now()) @db.Timestamptz(6)
 
   journee Journee @relation(fields: [journee_id], references: [id], onDelete: Cascade)
   poste   Poste?  @relation(fields: [poste_id], references: [id])
@@ -675,12 +718,12 @@ model OrdreTravaux {
 }
 
 model DemandeService {
-  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  journee_id String   @db.Uuid
-  numero_ds  String?  @unique @db.VarChar(20)
-  urgence    Int?     @db.SmallInt
-  description String  @db.Text
-  cree_le    DateTime @default(now()) @db.Timestamptz(6)
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  journee_id  String   @db.Uuid
+  numero_ds   String?  @unique @db.VarChar(20)
+  urgence     Int?     @db.SmallInt
+  description String   @db.Text
+  cree_le     DateTime @default(now()) @db.Timestamptz(6)
 
   journee Journee @relation(fields: [journee_id], references: [id], onDelete: Cascade)
 
@@ -737,9 +780,9 @@ model ActivityLog {
   ip             String?  @db.VarChar(64)
   cree_le        DateTime @default(now()) @db.Timestamptz(6)
 
-  @@map("activity_logs")
   @@index([cree_le])
   @@index([utilisateur_id])
+  @@map("activity_logs")
 }
 
 // ESSAIS PÉRIODIQUES — paramétrés par le chef d'exploitation, déclenchés
@@ -799,15 +842,15 @@ model EssaiInstance {
 
 // ── Messagerie interne (chat privé entre agents) ──
 model Message {
-  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  expediteur_id   String   @db.Uuid
-  destinataire_id String   @db.Uuid
-  contenu         String   @db.Text
-  piece_jointe_nom  String? @db.VarChar(255)
-  piece_jointe_type String? @db.VarChar(100)
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  expediteur_id     String   @db.Uuid
+  destinataire_id   String   @db.Uuid
+  contenu           String   @db.Text
+  piece_jointe_nom  String?  @db.VarChar(255)
+  piece_jointe_type String?  @db.VarChar(100)
   piece_jointe_data Bytes?
-  lu              Boolean  @default(false)
-  cree_le         DateTime @default(now()) @db.Timestamptz(6)
+  lu                Boolean  @default(false)
+  cree_le           DateTime @default(now()) @db.Timestamptz(6)
 
   expediteur   Utilisateur @relation("MessagesEnvoyes", fields: [expediteur_id], references: [id])
   destinataire Utilisateur @relation("MessagesRecus", fields: [destinataire_id], references: [id])
@@ -819,14 +862,14 @@ model Message {
 
 // ── Consignes du jour (chef exploitation / chef de quart) ──
 model Consigne {
-  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  texte      String   @db.Text
-  terminee   Boolean  @default(false)
-  centrale_id String? @db.Uuid
-  cree_par   String   @db.Uuid
-  date       DateTime @default(now()) @db.Timestamptz(6)
-  cree_le    DateTime @default(now()) @db.Timestamptz(6)
-  modifie_le DateTime @default(now()) @db.Timestamptz(6)
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  texte       String   @db.Text
+  terminee    Boolean  @default(false)
+  centrale_id String?  @db.Uuid
+  cree_par    String   @db.Uuid
+  date        DateTime @default(now()) @db.Timestamptz(6)
+  cree_le     DateTime @default(now()) @db.Timestamptz(6)
+  modifie_le  DateTime @default(now()) @db.Timestamptz(6)
 
   auteur   Utilisateur @relation(fields: [cree_par], references: [id])
   centrale Centrale?   @relation(fields: [centrale_id], references: [id])
@@ -844,19 +887,19 @@ enum StatutReclamation {
 
 // ── Réclamations / demandes d'assistance MD Center ──
 model Reclamation {
-  id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  titre        String            @db.VarChar(200)
-  description  String            @db.Text
-  statut       StatutReclamation @default(ouverte)
-  demandeur_id String            @db.Uuid
-  cloture_par  String?           @db.Uuid
-  cloture_le   DateTime?         @db.Timestamptz(6)
-  motif_cloture String?          @db.Text
-  piece_jointe_nom  String?      @db.VarChar(255)
-  piece_jointe_type String?      @db.VarChar(100)
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  titre             String            @db.VarChar(200)
+  description       String            @db.Text
+  statut            StatutReclamation @default(ouverte)
+  demandeur_id      String            @db.Uuid
+  cloture_par       String?           @db.Uuid
+  cloture_le        DateTime?         @db.Timestamptz(6)
+  motif_cloture     String?           @db.Text
+  piece_jointe_nom  String?           @db.VarChar(255)
+  piece_jointe_type String?           @db.VarChar(100)
   piece_jointe_data Bytes?
-  cree_le      DateTime          @default(now()) @db.Timestamptz(6)
-  modifie_le   DateTime          @default(now()) @db.Timestamptz(6)
+  cree_le           DateTime          @default(now()) @db.Timestamptz(6)
+  modifie_le        DateTime          @default(now()) @db.Timestamptz(6)
 
   demandeur    Utilisateur              @relation("ReclamationDemandeur", fields: [demandeur_id], references: [id])
   clotureur    Utilisateur?             @relation("ReclamationCloture", fields: [cloture_par], references: [id])
@@ -866,21 +909,20 @@ model Reclamation {
 }
 
 model ReclamationCommentaire {
-  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  reclamation_id String   @db.Uuid
-  auteur_id      String   @db.Uuid
-  contenu        String   @db.Text
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reclamation_id    String   @db.Uuid
+  auteur_id         String   @db.Uuid
+  contenu           String   @db.Text
   piece_jointe_nom  String?  @db.VarChar(255)
   piece_jointe_type String?  @db.VarChar(100)
   piece_jointe_data Bytes?
-  cree_le        DateTime @default(now()) @db.Timestamptz(6)
+  cree_le           DateTime @default(now()) @db.Timestamptz(6)
 
   reclamation Reclamation @relation(fields: [reclamation_id], references: [id], onDelete: Cascade)
   auteur      Utilisateur @relation(fields: [auteur_id], references: [id])
 
   @@map("reclamations_commentaires")
 }
-
 
 // ── Visites du site (statistiques anonymes) ──
 // Aucune adresse IP n'est stockée : seuls le pays, la région, la ville et un

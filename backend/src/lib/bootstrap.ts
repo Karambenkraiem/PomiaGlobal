@@ -1,4 +1,5 @@
 import prisma from './prisma';
+import { ensureCatalogue } from './catalogue';
 
 /**
  * Passage au multi-centrales, idempotent (appelé à chaque démarrage).
@@ -48,4 +49,7 @@ export async function bootstrapCentrales(): Promise<void> {
   if (total > 0) {
     console.log(`✓ Multi-centrales : ${total} enregistrement(s) existant(s) rattaché(s) à ${centrale.nom} / ${turbine.nom}`);
   }
+
+  const ajoutes = await ensureCatalogue();
+  if (ajoutes > 0) console.log(`✓ Catalogue des relevés : ${ajoutes} paramètre(s) standard(s) installé(s)`);
 }

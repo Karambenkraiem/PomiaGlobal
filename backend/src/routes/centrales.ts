@@ -2,6 +2,7 @@ import { Router } from 'express';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { sendError, HttpError } from '../lib/scope';
+import { ensureCatalogue } from '../lib/catalogue';
 
 const router = Router();
 router.use(authenticate);
@@ -47,6 +48,7 @@ router.post('/', requireRole('admin'), async (req, res) => {
     const centrale = await prisma.centrale
       .create({ data: { nom, code }, include: { turbines: { select: turbineSelect } } })
       .catch((e) => { throw conflict(e, 'Une centrale porte déjà ce nom ou ce code'); });
+    await ensureCatalogue(centrale.id);
     res.status(201).json(centrale);
   } catch (err) {
     sendError(res, err);

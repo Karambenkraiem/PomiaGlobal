@@ -56,6 +56,27 @@ export interface Turbine {
   actif: boolean;
 }
 
+export type FormulaireReleve = 'bloc' | 'operateur';
+export type TypeParametre = 'nombre' | 'entier' | 'choix' | 'niveau' | 'texte';
+
+/** Paramètre du catalogue des relevés d'une centrale. */
+export interface ParametreReleve {
+  id: string;
+  centrale_id: string;
+  formulaire: FormulaireReleve;
+  section: string;
+  /** Standard : chemin de la colonne (ex. generateur.puissance_active_mw). Ajouté : clé dans `valeurs`. */
+  code: string;
+  libelle: string;
+  unite: string | null;
+  type: TypeParametre;
+  options: string[];
+  ordre: number;
+  standard: boolean;
+  actif: boolean;
+  turbines_exclues: string[];
+}
+
 export interface Centrale {
   id: string;
   nom: string;

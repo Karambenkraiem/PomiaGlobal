@@ -55,6 +55,18 @@ export const centralesApi = {
   updateTurbine: (id: string, data: any) => api.put(`/centrales/turbines/${id}`, data).then((r) => r.data),
 };
 
+// Catalogue des paramètres de relevé
+export const parametresApi = {
+  list: (formulaire?: 'bloc' | 'operateur', tous = false, centraleId?: string) =>
+    api.get('/parametres', { params: { formulaire, tous: tous ? 'true' : undefined, centrale_id: centraleId } }).then((r) => r.data),
+  create: (data: any) => api.post('/parametres', data).then((r) => r.data),
+  update: (id: string, data: any) => api.put('/parametres/' + id, data).then((r) => r.data),
+  setTurbines: (id: string, turbines_exclues: string[]) => api.put('/parametres/' + id + '/turbines', { turbines_exclues }).then((r) => r.data),
+  reorder: (ids: string[]) => api.post('/parametres/reordonner', { ids }).then((r) => r.data),
+  remove: (id: string) => api.delete('/parametres/' + id).then((r) => r.data),
+  copy: (data: { source_centrale_id: string; centrale_id: string; formulaire: string }) => api.post('/parametres/copier', data).then((r) => r.data),
+};
+
 // Users
 export const usersApi = {
   list: () => api.get('/users').then((r) => r.data),

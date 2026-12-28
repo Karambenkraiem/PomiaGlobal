@@ -6,6 +6,7 @@ import {
   Wrench, Bell, AlertTriangle, Users, Settings, Zap, LogOut, CalendarDays, FileText,
   Sun, Moon, History, ChevronLeft, ChevronRight, ChevronDown, LineChart, BarChart3, ClipboardCheck, Database,
   NotebookPen, LifeBuoy, Building2,
+  ListChecks,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -33,6 +34,7 @@ const navItems: NavItem[] = [
 
 const adminItems = [
   { to: '/admin/centrales', icon: Building2, label: 'Centrales & turbines', adminOnly: true },
+  { to: '/admin/catalogue', icon: ListChecks, label: 'Catalogue des relevés', adminOnly: true },
   { to: '/admin/users', icon: Users, label: 'Utilisateurs' },
   { to: '/admin/seuils', icon: Settings, label: 'Seuils d\'alerte' },
   { to: '/admin/logs', icon: History, label: 'Journal d\'activité' },
