@@ -157,6 +157,7 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
     // Chaque turbine a son propre niveau de charge, pour des courbes distinctes en démo.
     const turbines = centrale.turbines.map((t, ti) => ({
       id: t.id,
+      code: t.code.toUpperCase(),
       facteur: 1 + ((((ci * 7 + ti * 3) % 5) - 2) * 0.05),
       energieCumulee: 452000 + ci * 61000 + ti * 23000,
     }));
@@ -279,7 +280,7 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
 }
 
 
-type TurbineDemo = { id: string; facteur: number; energieCumulee: number };
+type TurbineDemo = { id: string; code: string; facteur: number; energieCumulee: number };
 
 /** Journées, postes, relevés (par turbine), compteurs, manœuvres, alarmes, OT et DS d'une centrale. */
 async function genererJournees(
@@ -332,6 +333,9 @@ async function genererJournees(
 
     for (const turbine of turbines) {
       const T = turbine.id;
+      // Agents attitrés à la turbine (script prisma/agents.ts), sinon rotation de l'équipe.
+      const cbT = chefsBloc.find((u) => u.matricule.endsWith(`-CB-${turbine.code}`)) ?? cb;
+      const opT = operateurs.find((u) => u.matricule.endsWith(`-OP-${turbine.code}`)) ?? op1;
       const puissanceT = (h: number) => round(puissanceAt(h) * turbine.facteur, 1);
       const releveOps: any[] = [];
 
@@ -345,7 +349,7 @@ async function genererJournees(
             journee_id: journee.id,
             turbine_id: T,
             poste_id: posteForHour(h),
-            saisi_par: cb.id,
+            saisi_par: cbT.id,
             heure_releve: dateAt(daysAgo, h),
             temp_ambiante_ctim: tempAmbiante,
             pression_atm_afpap: round(rnd(1008, 1016), 1),
@@ -397,7 +401,7 @@ async function genererJournees(
           journee_id: journee.id,
           turbine_id: T,
           poste_id: posteForHour(h),
-          saisi_par: op1.id,
+          saisi_par: opT.id,
           heure_releve: dateAt(daysAgo, h),
           choix_pompe: pick(['P1', 'P2']),
           pression_refoul_pompe_bar: round(rnd(5.8, 6.6), 2),

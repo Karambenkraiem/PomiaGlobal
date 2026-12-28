@@ -8,7 +8,9 @@
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:seed": "prisma db seed",
-    "db:seed:prod": "node dist/prisma/seed.js"
+    "db:seed:prod": "node dist/prisma/seed.js",
+    "agents": "ts-node prisma/agents.ts",
+    "agents:prod": "node dist/prisma/agents.js"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
