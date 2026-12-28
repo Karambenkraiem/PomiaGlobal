@@ -1,4 +1,4 @@
-name: Deploy POMIA
+name: Deploy PomiaGlobal
 
 on:
   push:
@@ -11,12 +11,15 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build backend image (test)
-        run: docker build -t pomia-backend-ci ./backend
+        run: docker build -t pomiaglobal-backend-ci ./backend
 
       - name: Build frontend image (test)
-        run: docker build -t pomia-frontend-ci ./frontend
+        run: docker build -t pomiaglobal-frontend-ci ./frontend
 
   build-android:
+    # Désactivé tant que la variable de dépôt ENABLE_ANDROID != "true"
+    # (keystore et identifiant d'app propres à PomiaGlobal à configurer d'abord).
+    if: vars.ENABLE_ANDROID == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -117,14 +120,35 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           port: ${{ secrets.VPS_SSH_PORT || 22 }}
           script: |
-            cd ${{ secrets.VPS_PROJECT_PATH }}
+            set -e
+            APP_DIR="${{ secrets.VPS_PROJECT_PATH }}"
+            REPO_URL="https://github.com/Karambenkraiem/PomiaGlobal.git"
+
+            # Premier déploiement : cloner le dépôt s'il n'existe pas encore.
+            if [ ! -d "$APP_DIR/.git" ]; then
+              git clone "$REPO_URL" "$APP_DIR"
+            fi
+            cd "$APP_DIR"
+
+            # Garde-fou : ne jamais déployer dans le dossier de POMIA.
+            if ! git remote get-url origin | grep -qi 'PomiaGlobal'; then
+              echo "ERREUR : $APP_DIR n'est pas un clone de PomiaGlobal, déploiement annulé." >&2
+              exit 1
+            fi
+            if [ ! -f .env ]; then
+              echo "ERREUR : $APP_DIR/.env manquant (POSTGRES_PASSWORD, JWT_SECRET)." >&2
+              exit 1
+            fi
+
             git pull origin main
+            mkdir -p apk-downloads
             docker compose -f docker-compose.prod.yml build
             docker compose -f docker-compose.prod.yml up -d
             docker image prune -f
 
   deploy-android:
     needs: [build-android]
+    if: vars.ENABLE_ANDROID == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Download APK artifact

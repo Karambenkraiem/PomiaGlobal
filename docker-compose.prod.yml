@@ -1,14 +1,18 @@
+# Projet Compose distinct de POMIA : conteneurs, volume et réseaux sont préfixés
+# « pomiaglobal » pour ne jamais toucher à la production POMIA sur le même VPS.
+name: pomiaglobal
+
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: pomia_postgres_prod
+    container_name: pomiaglobal_postgres_prod
     restart: unless-stopped
     environment:
       POSTGRES_DB: pomia
       POSTGRES_USER: pomia
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - pomia_postgres_data:/var/lib/postgresql/data
+      - pomiaglobal_postgres_data:/var/lib/postgresql/data
     networks:
       - internal
     healthcheck:
@@ -21,14 +25,14 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: pomia_backend_prod
+    container_name: pomiaglobal_backend_prod
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://pomia:${POSTGRES_PASSWORD}@postgres:5432/pomia
       JWT_SECRET: ${JWT_SECRET}
       PORT: 3001
       NODE_ENV: production
-      CORS_ORIGIN: https://pomia.alkaramsoft.ovh,capacitor://localhost,https://localhost,http://localhost
+      CORS_ORIGIN: https://pomiaglobal.alkaramsoft.ovh,capacitor://localhost,https://localhost,http://localhost
       TZ: Africa/Tunis
       DEMO_LOGIN: "true"
     depends_on:
@@ -37,11 +41,14 @@ services:
     networks:
       - internal
 
-  frontend:
+  # Nom de service distinct : sur le réseau partagé proxy_net, l'alias
+  # « frontend » appartient déjà à POMIA. Le reverse proxy doit cibler
+  # pomiaglobal_frontend_prod:80.
+  pomiaglobal-frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: pomia_frontend_prod
+    container_name: pomiaglobal_frontend_prod
     restart: unless-stopped
     depends_on:
       - backend
@@ -52,7 +59,7 @@ services:
       - proxy_net
 
 volumes:
-  pomia_postgres_data:
+  pomiaglobal_postgres_data:
 
 networks:
   internal:
