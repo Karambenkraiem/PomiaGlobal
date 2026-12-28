@@ -7,10 +7,10 @@ def envVersionCode = System.getenv('APP_VERSION_CODE')
 def envVersionName = System.getenv('APP_VERSION_NAME')
 
 android {
-    namespace = "com.pomia.app"
+    namespace = "com.pomiaglobal.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.pomia.app"
+        applicationId "com.pomiaglobal.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode envVersionCode ? envVersionCode.toInteger() : 1

@@ -1,4 +1,4 @@
-package com.pomia.app;
+package com.pomiaglobal.app;
 
 import com.getcapacitor.BridgeActivity;
 
