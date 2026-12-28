@@ -1,3 +1,4 @@
+import type { Utilisateur } from '@prisma/client';
 import prisma from './prisma';
 import { bootstrapCentrales } from './bootstrap';
 
@@ -82,52 +83,219 @@ export async function supprimerDonneesExploitation(): Promise<void> {
   ]);
 }
 
+type Equipe = { chefsQuart: Utilisateur[]; chefsBloc: Utilisateur[]; operateurs: Utilisateur[] };
+
+/** Valeurs fictives des paramètres ajoutés au catalogue (hors colonnes standards). */
+function valeursFictives(params: ParamDemo[], turbineId: string): Record<string, number | string> {
+  const out: Record<string, number | string> = {};
+  for (const p of params) {
+    if (p.exclusions.some((e) => e.turbine_id === turbineId)) continue;
+    const opts = Array.isArray(p.options) ? (p.options as string[]) : [];
+    if (p.type === 'choix' && opts.length) out[p.code] = pick(opts);
+    else if (p.type === 'niveau') out[p.code] = rint(45, 95);
+    else if (p.type === 'entier') out[p.code] = rint(1, 10);
+    else if (p.type === 'texte') out[p.code] = 'RAS';
+    else out[p.code] = round(rnd(10, 90), 1);
+  }
+  return out;
+}
+type ParamDemo = { code: string; type: string; options: unknown; exclusions: { turbine_id: string }[] };
+
 export async function genererDonneesDemo({ remplacer = false } = {}): Promise<void> {
-  const users = await prisma.utilisateur.findMany();
+  const users = await prisma.utilisateur.findMany({ where: { actif: true } });
   const byMatricule = Object.fromEntries(users.map((u) => [u.matricule, u]));
-  const chefsQuart = users.filter((u) => u.role === 'chef_quart');
-  const chefsBloc = users.filter((u) => u.role === 'chef_bloc');
-  const operateurs = users.filter((u) => u.role === 'operateur');
   const chefExploitation = byMatricule['80014'];
   const chefMaintenance = byMatricule['80017'];
   const chefCentrale = byMatricule['80013'];
   const mdAssistant = byMatricule['80016'];
+  const parRole = (list: Utilisateur[], role: string) => list.filter((u) => u.role === role);
+  // Équipe de repli (personas de démo) pour une centrale qui n'a pas encore ses propres agents.
+  const equipeDemo: Equipe = {
+    chefsQuart: parRole(users, 'chef_quart'),
+    chefsBloc: parRole(users, 'chef_bloc'),
+    operateurs: parRole(users, 'operateur'),
+  };
 
-  if (!chefExploitation || !mdAssistant || chefsQuart.length === 0 || chefsBloc.length === 0) {
+  if (!chefExploitation || !mdAssistant || equipeDemo.chefsQuart.length === 0 || equipeDemo.chefsBloc.length === 0
+      || equipeDemo.operateurs.length === 0) {
     throw new Error('UTILISATEURS_MANQUANTS');
   }
 
   // Les utilisateurs sont vérifiés d'abord : rien n'est supprimé si la génération ne peut pas suivre.
   if (remplacer) await supprimerDonneesExploitation();
 
-  // Les données fictives décrivent La Goulette (une turbine), centrale des personas de démo.
+  // Toutes les centrales actives et toutes leurs turbines actives.
   await bootstrapCentrales();
-  const centrale = (await prisma.centrale.findUnique({ where: { code: 'GOU' } }))
-    ?? (await prisma.centrale.findFirst({ orderBy: { nom: 'asc' } }));
-  const turbine = centrale
-    ? await prisma.turbine.findFirst({ where: { centrale_id: centrale.id }, orderBy: [{ ordre: 'asc' }, { nom: 'asc' }] })
-    : null;
-  if (!centrale || !turbine) throw new Error('CENTRALE_MANQUANTE');
-  const C = centrale.id;
-  const T = turbine.id;
+  const centrales = await prisma.centrale.findMany({
+    where: { actif: true },
+    orderBy: { nom: 'asc' },
+    include: { turbines: { where: { actif: true }, orderBy: [{ ordre: 'asc' }, { nom: 'asc' }] } },
+  });
+  const avecTurbines = centrales.filter((c) => c.turbines.length > 0);
+  if (avecTurbines.length === 0) throw new Error('CENTRALE_MANQUANTE');
 
   const existing = await prisma.journee.count();
   if (existing > 0) throw new Error('DONNEES_PRESENTES');
 
-  console.log(`Génération de ${DAYS_BACK + 1} jours de données de démonstration...`);
+  console.log(`Génération de ${DAYS_BACK + 1} jours de données de démonstration pour ${avecTurbines.length} centrale(s)...`);
 
-  let energieCumulee = 452000; // MWh cumulés, point de départ fictif
+  for (const [ci, centrale] of avecTurbines.entries()) {
+    const C = centrale.id;
+    const locaux = users.filter((u) => u.centrale_id === C);
+    const equipe: Equipe = {
+      chefsQuart: parRole(locaux, 'chef_quart').length ? parRole(locaux, 'chef_quart') : equipeDemo.chefsQuart,
+      chefsBloc: parRole(locaux, 'chef_bloc').length ? parRole(locaux, 'chef_bloc') : equipeDemo.chefsBloc,
+      operateurs: parRole(locaux, 'operateur').length ? parRole(locaux, 'operateur') : equipeDemo.operateurs,
+    };
+    const paramsAjoutes = await prisma.parametreReleve.findMany({
+      where: { centrale_id: C, standard: false, actif: true },
+      select: { code: true, type: true, options: true, formulaire: true, exclusions: { select: { turbine_id: true } } },
+    });
+    const ajoutsBloc = paramsAjoutes.filter((p) => p.formulaire === 'bloc');
+    const ajoutsOp = paramsAjoutes.filter((p) => p.formulaire === 'operateur');
+
+    // Chaque turbine a son propre niveau de charge, pour des courbes distinctes en démo.
+    const turbines = centrale.turbines.map((t, ti) => ({
+      id: t.id,
+      facteur: 1 + ((((ci * 7 + ti * 3) % 5) - 2) * 0.05),
+      energieCumulee: 452000 + ci * 61000 + ti * 23000,
+    }));
+
+    const journeeIds = await genererJournees(C, centrale.code, equipe, turbines, ajoutsBloc, ajoutsOp);
+    await genererDonneesCentrale(C, journeeIds, equipe, chefExploitation.id);
+    console.log(`  ✓ ${centrale.nom} : ${turbines.length} turbine(s), ${journeeIds.length} journées.`);
+  }
+
+  // ── Réclamations & Assistance MD Center ──
+  const reclamationsData: {
+    titre: string; description: string; daysAgo: number; cloturee: boolean;
+    echanges: { md: boolean; texte: string }[]; motifCloture?: string;
+  }[] = [
+    {
+      titre: 'Vanne de régulation gaz bloquée en position intermédiaire',
+      description: "La vanne de régulation sur le skid gaz ne répond plus correctement aux consignes — position figée observée depuis le dernier relevé. Besoin d'une assistance pour diagnostic à distance avant intervention sur site.",
+      daysAgo: 9,
+      cloturee: true,
+      echanges: [
+        { md: true, texte: "Pouvez-vous vérifier l'alimentation pneumatique de l'actionneur et nous envoyer la courbe de position sur les dernières 24h ?" },
+        { md: false, texte: "Alimentation pneumatique nominale. Courbe transmise par ailleurs — la vanne décroche vers 40% d'ouverture." },
+        { md: true, texte: "Ça ressemble à un positionneur défaillant. Programmez un remplacement, pas de risque immédiat si vous restez en dessous de 60% de charge." },
+      ],
+      motifCloture: 'Positionneur remplacé, vanne re-testée et fonctionnelle.',
+    },
+    {
+      titre: 'Dérive capteur de niveau réservoir expansion',
+      description: 'Le capteur de niveau indique une valeur incohérente avec le contrôle visuel. Demande de validation avant de lancer un appoint.',
+      daysAgo: 5,
+      cloturee: false,
+      echanges: [
+        { md: true, texte: 'Merci de nous envoyer la référence exacte du capteur, on vérifie si un recalibrage à distance est possible.' },
+        { md: false, texte: 'Référence envoyée par e-mail. En attente de votre retour avant de toucher au réglage.' },
+      ],
+    },
+    {
+      titre: 'Demande de retour sur plan de maintenance préventive T4',
+      description: 'Avant de valider le planning du prochain trimestre, nous aimerions un avis MD Center sur les priorités compte tenu des heures de fonctionnement actuelles.',
+      daysAgo: 15,
+      cloturee: true,
+      echanges: [
+        { md: true, texte: 'Plan reçu. Priorisez le contrôle vibratoire palier 3 et le remplacement filtre gaz — le reste peut glisser sans risque.' },
+        { md: false, texte: 'Bien reçu, plan ajusté en conséquence. Merci.' },
+      ],
+      motifCloture: 'Plan de maintenance validé avec les ajustements proposés.',
+    },
+    {
+      titre: 'Échauffement anormal transformateur principal',
+      description: "Température enroulement en hausse constante sur les derniers relevés, sans cause identifiée côté charge. Besoin d'un avis rapide.",
+      daysAgo: 2,
+      cloturee: false,
+      echanges: [
+        { md: true, texte: 'Surveillez toutes les heures et envoyez les valeurs. Vérifiez aussi le fonctionnement des ventilateurs de refroidissement.' },
+        { md: false, texte: 'Ventilateurs OK. Température stable depuis 3h, on continue la surveillance rapprochée.' },
+        { md: true, texte: "Bien. Si ça dépasse le seuil d'alarme, déclenchez la procédure de délestage préventif sans attendre notre retour." },
+      ],
+    },
+    {
+      titre: 'Bruit anormal ventilateur auxiliaire n°1',
+      description: "Bruit inhabituel au démarrage, intermittent. Pas d'impact mesuré sur les paramètres pour l'instant.",
+      daysAgo: 30,
+      cloturee: true,
+      echanges: [
+        { md: true, texte: 'Pouvez-vous enregistrer un court extrait audio et le joindre ici ?' },
+        { md: false, texte: 'Fait — ça semble venir du roulement. On programme un contrôle.' },
+      ],
+      motifCloture: 'Roulement contrôlé et graissé, bruit disparu.',
+    },
+  ];
+
+  for (const r of reclamationsData) {
+    const reclamation = await prisma.reclamation.create({
+      data: {
+        titre: r.titre,
+        description: r.description,
+        demandeur_id: chefExploitation.id,
+        statut: r.cloturee ? 'cloturee' : r.echanges.length > 0 ? 'en_cours' : 'ouverte',
+        cree_le: dateAt(r.daysAgo, 9),
+        modifie_le: dateAt(Math.max(r.daysAgo - 1, 0), 9),
+        ...(r.cloturee && {
+          cloture_par: pick([chefExploitation.id, mdAssistant.id]),
+          cloture_le: dateAt(Math.max(r.daysAgo - 2, 0), 16),
+          motif_cloture: r.motifCloture,
+        }),
+      },
+    });
+    let h = 10;
+    for (const e of r.echanges) {
+      await prisma.reclamationCommentaire.create({
+        data: {
+          reclamation_id: reclamation.id,
+          auteur_id: e.md ? mdAssistant.id : chefExploitation.id,
+          contenu: e.texte,
+          cree_le: dateAt(Math.max(r.daysAgo - 1, 0), (h += 2)),
+        },
+      });
+    }
+  }
+  console.log(`Réclamations : ${reclamationsData.length} créées avec fils de discussion.`);
+
+  // ── Messagerie interne ──
+  const messagesData: { from: string; to: string; daysAgo: number; hour: number; texte: string }[] = [
+    { from: chefExploitation.id, to: chefMaintenance.id, daysAgo: 4, hour: 9, texte: 'Bonjour, où en est le remplacement du positionneur sur la vanne gaz ?' },
+    { from: chefMaintenance.id, to: chefExploitation.id, daysAgo: 4, hour: 9, texte: 'Pièce reçue ce matin, intervention prévue demain en poste du matin.' },
+    { from: chefExploitation.id, to: chefMaintenance.id, daysAgo: 4, hour: 10, texte: 'Parfait, merci pour le retour rapide.' },
+    { from: chefCentrale.id, to: chefExploitation.id, daysAgo: 2, hour: 15, texte: 'Peux-tu me faire un point rapide sur la charge de la semaine avant le comité ?' },
+    { from: chefExploitation.id, to: chefCentrale.id, daysAgo: 2, hour: 15, texte: "Oui, je t'envoie ça en fin de journée avec les chiffres des compteurs." },
+    { from: equipeDemo.chefsQuart[0].id, to: equipeDemo.chefsBloc[0].id, daysAgo: 1, hour: 6, texte: 'RAS pour la relève, rien à signaler de la nuit.' },
+    { from: equipeDemo.chefsBloc[0].id, to: equipeDemo.chefsQuart[0].id, daysAgo: 1, hour: 6, texte: 'Bien reçu, bonne journée.' },
+  ];
+  for (const m of messagesData) {
+    await prisma.message.create({
+      data: { expediteur_id: m.from, destinataire_id: m.to, contenu: m.texte, cree_le: dateAt(m.daysAgo, m.hour), lu: m.daysAgo > 0 },
+    });
+  }
+  console.log(`Messagerie : ${messagesData.length} messages créés.`);
+
+  console.log(`\nDonnées de démonstration générées avec succès (${DAYS_BACK + 1} jours, du ${dayDate(DAYS_BACK).toISOString().slice(0, 10)} à aujourd'hui).`);
+}
+
+
+type TurbineDemo = { id: string; facteur: number; energieCumulee: number };
+
+/** Journées, postes, relevés (par turbine), compteurs, manœuvres, alarmes, OT et DS d'une centrale. */
+async function genererJournees(
+  C: string, codeC: string, equipe: Equipe, turbines: TurbineDemo[], ajoutsBloc: ParamDemo[], ajoutsOp: ParamDemo[],
+): Promise<{ id: string; daysAgo: number }[]> {
+  const { chefsQuart, chefsBloc, operateurs } = equipe;
   const journeeIds: { id: string; daysAgo: number }[] = [];
+  const prefixe = codeC.slice(0, 4); // numéros d'OT / DS uniques par centrale
 
   for (let daysAgo = DAYS_BACK; daysAgo >= 0; daysAgo--) {
     const jour = dayDate(daysAgo);
     const isToday = daysAgo === 0;
     const detailed = daysAgo <= DETAIL_DAYS;
 
-    const journee = await prisma.journee.upsert({
-      where: { centrale_id_jour: { centrale_id: C, jour } },
-      update: {},
-      create: { centrale_id: C, jour, statut: isToday ? 'en_cours' : 'transmis' },
+    const journee = await prisma.journee.create({
+      data: { centrale_id: C, jour, statut: isToday ? 'en_cours' : 'transmis' },
     });
     journeeIds.push({ id: journee.id, daysAgo });
 
@@ -139,10 +307,8 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
 
     const postes: Record<string, string> = {};
     for (const t of TRANCHES) {
-      const poste = await prisma.poste.upsert({
-        where: { journee_id_tranche: { journee_id: journee.id, tranche: t.tranche } },
-        update: {},
-        create: {
+      const poste = await prisma.poste.create({
+        data: {
           journee_id: journee.id,
           tranche: t.tranche,
           debut: dateAt(daysAgo, t.debut),
@@ -161,81 +327,73 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
       return postes[t.tranche];
     }
 
-    const slots = detailed ? [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22] : [6, 14];
-    for (const h of slots) {
-      if (isToday && h > new Date().getUTCHours() + 1) continue; // pas de relevés "futurs" pour aujourd'hui
+    const slots = (detailed ? [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22] : [6, 14])
+      .filter((h) => !(isToday && h > new Date().getUTCHours() + 1)); // pas de relevés "futurs" pour aujourd'hui
 
-      const puissance = puissanceAt(h);
-      const tempAmbiante = round(18 + Math.sin(((h - 13) / 24) * 2 * Math.PI) * 9 + rnd(-1.5, 1.5), 1);
+    for (const turbine of turbines) {
+      const T = turbine.id;
+      const puissanceT = (h: number) => round(puissanceAt(h) * turbine.facteur, 1);
+      const releveOps: any[] = [];
 
-      const releve = await prisma.relevesChefBloc.upsert({
-        where: { journee_id_turbine_id_heure_releve: { journee_id: journee.id, turbine_id: T, heure_releve: dateAt(daysAgo, h) } },
-        update: {},
-        create: {
-          journee_id: journee.id,
-          turbine_id: T,
-          poste_id: posteForHour(h),
-          saisi_par: cb.id,
-          heure_releve: dateAt(daysAgo, h),
-          temp_ambiante_ctim: tempAmbiante,
-          pression_atm_afpap: round(rnd(1008, 1016), 1),
-          humidite_rhum: round(rnd(40, 70), 0),
-          dp_filtre_totale_tfdp: round(rnd(3.5, 5), 2),
-          vitesse_turbine_rpm: round(3000 + rnd(-1, 1), 1),
-          position_igv_deg: round(rnd(70, 86), 1),
-          tension_ligne_kv: round(rnd(224, 227), 2),
-          temp_gaz_ftg_tkg: round(rnd(535, 550), 1),
-          press_skid_gaz_fpgi: round(rnd(22, 25), 2),
-          press_refoul_cpd: round(rnd(10.5, 12), 2),
-          temp_entree_comp_ctifr: tempAmbiante,
-        },
-      });
-      await prisma.relevesGenerateur.upsert({
-        where: { releve_id: releve.id },
-        update: {},
-        create: {
-          releve_id: releve.id,
-          puissance_active_mw: puissance,
-          puissance_reactive_mvar: round(rnd(18, 28), 1),
-          frequence_hz: round(49.95 + rnd(0, 0.1), 3),
-          cos_phi: round(rnd(0.88, 0.95), 3),
-          tension_alt_dvx_kv: round(rnd(11, 11.8), 2),
-          temp_stator_e_gst1: round(rnd(74, 82), 1),
-          temp_stator_f_gst2: round(rnd(74, 82), 1),
-        },
-      });
-      await prisma.relevesVibrations.upsert({
-        where: { releve_id: releve.id },
-        update: {},
-        create: {
-          releve_id: releve.id,
-          palier1_bb1: round(rnd(1.8, 3.2), 2),
-          palier1_bb2: round(rnd(1.8, 3.2), 2),
-          palier2_bb3: round(rnd(2.2, 3.8), 2),
-          palier3_bb5: round(rnd(2.5, 4.2), 2),
-          vibration_maxi: round(rnd(3, 5), 2),
-        },
-      });
-      const ttxm = round(508 + (puissance - 96) * 0.6 + rnd(-3, 3), 1);
-      await prisma.relevesEchappement.upsert({
-        where: { releve_id: releve.id },
-        update: {},
-        create: {
-          releve_id: releve.id,
-          ttxm_moyenne: ttxm,
-          ttxspl_ecart: round(rnd(12, 20), 1),
-          ttxsp1: round(ttxm + rnd(2, 9), 1),
-          ttxsp2: round(ttxm - rnd(2, 9), 1),
-          ttxsp3: round(ttxm + rnd(-3, 3), 1),
-          ttxd_01: round(ttxm + rnd(-12, 12), 1),
-          ttxd_02: round(ttxm + rnd(-12, 12), 1),
-        },
-      });
+      for (const h of slots) {
+        const puissance = puissanceT(h);
+        const tempAmbiante = round(18 + Math.sin(((h - 13) / 24) * 2 * Math.PI) * 9 + rnd(-1.5, 1.5), 1);
+        const ttxm = round(508 + (puissance - 96) * 0.6 + rnd(-3, 3), 1);
 
-      await prisma.relevesOperateur.upsert({
-        where: { journee_id_turbine_id_heure_releve: { journee_id: journee.id, turbine_id: T, heure_releve: dateAt(daysAgo, h) } },
-        update: {},
-        create: {
+        await prisma.relevesChefBloc.create({
+          data: {
+            journee_id: journee.id,
+            turbine_id: T,
+            poste_id: posteForHour(h),
+            saisi_par: cb.id,
+            heure_releve: dateAt(daysAgo, h),
+            temp_ambiante_ctim: tempAmbiante,
+            pression_atm_afpap: round(rnd(1008, 1016), 1),
+            humidite_rhum: round(rnd(40, 70), 0),
+            dp_filtre_totale_tfdp: round(rnd(3.5, 5), 2),
+            vitesse_turbine_rpm: round(3000 + rnd(-1, 1), 1),
+            position_igv_deg: round(rnd(70, 86), 1),
+            tension_ligne_kv: round(rnd(224, 227), 2),
+            temp_gaz_ftg_tkg: round(rnd(535, 550), 1),
+            press_skid_gaz_fpgi: round(rnd(22, 25), 2),
+            press_refoul_cpd: round(rnd(10.5, 12), 2),
+            temp_entree_comp_ctifr: tempAmbiante,
+            valeurs: valeursFictives(ajoutsBloc, T),
+            generateur: {
+              create: {
+                puissance_active_mw: puissance,
+                puissance_reactive_mvar: round(rnd(18, 28), 1),
+                frequence_hz: round(49.95 + rnd(0, 0.1), 3),
+                cos_phi: round(rnd(0.88, 0.95), 3),
+                tension_alt_dvx_kv: round(rnd(11, 11.8), 2),
+                temp_stator_e_gst1: round(rnd(74, 82), 1),
+                temp_stator_f_gst2: round(rnd(74, 82), 1),
+              },
+            },
+            vibrations: {
+              create: {
+                palier1_bb1: round(rnd(1.8, 3.2), 2),
+                palier1_bb2: round(rnd(1.8, 3.2), 2),
+                palier2_bb3: round(rnd(2.2, 3.8), 2),
+                palier3_bb5: round(rnd(2.5, 4.2), 2),
+                vibration_maxi: round(rnd(3, 5), 2),
+              },
+            },
+            echappement: {
+              create: {
+                ttxm_moyenne: ttxm,
+                ttxspl_ecart: round(rnd(12, 20), 1),
+                ttxsp1: round(ttxm + rnd(2, 9), 1),
+                ttxsp2: round(ttxm - rnd(2, 9), 1),
+                ttxsp3: round(ttxm + rnd(-3, 3), 1),
+                ttxd_01: round(ttxm + rnd(-12, 12), 1),
+                ttxd_02: round(ttxm + rnd(-12, 12), 1),
+              },
+            },
+          },
+        });
+
+        releveOps.push({
           journee_id: journee.id,
           turbine_id: T,
           poste_id: posteForHour(h),
@@ -246,60 +404,64 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
           nb_ventilateurs_service: rint(2, 4),
           temp_gaz_ftg_tkg: round(rnd(538, 548), 1),
           pression_gaz_fpgi_bar: round(rnd(23, 25), 2),
+          temp_huile_tp: round(rnd(55, 68), 1),
+          temp_enroulement_tp: round(rnd(68, 80), 1),
+          niveau_huile_reservoir: rint(65, 90),
           stock_gasoil_l: round(8000 + rnd(-800, 800), 0),
           detecteurs_gaz: { zone_tg: 'normal', zone_aux: 'normal' },
-        },
-      });
-    }
+          valeurs: valeursFictives(ajoutsOp, T),
+        });
+      }
+      if (releveOps.length) await prisma.relevesOperateur.createMany({ data: releveOps });
 
-    // Compteurs journaliers — énergie cumulée croissante jour après jour
-    const energieJour = round(puissanceAt(13) * 20, 1);
-    const e00 = energieCumulee;
-    const e24 = energieCumulee + energieJour;
-    energieCumulee = e24;
-    await prisma.compteursJournaliers.upsert({
-      where: { journee_id_turbine_id: { journee_id: journee.id, turbine_id: T } },
-      update: {},
-      create: {
-        journee_id: journee.id,
-        turbine_id: T,
-        energie_active_00h: round(e00, 3),
-        energie_active_24h: round(e24, 3),
-        auxiliaires_00h: round(e00 * 0.026, 3),
-        auxiliaires_24h: round(e24 * 0.026, 3),
-        gaz_00h_nm3: round(e00 * 2.13, 2),
-        gaz_24h_nm3: round(e24 * 2.13, 2),
-        h_flamme_00h: round(45000 + (DAYS_BACK - daysAgo) * 23, 1),
-        h_flamme_24h: round(45000 + (DAYS_BACK - daysAgo) * 23 + 24, 1),
-        dem_total_00h: 800 + (DAYS_BACK - daysAgo),
-        dem_total_24h: 800 + (DAYS_BACK - daysAgo) + 1,
-        energie_jour_mwh: round(energieJour * 0.55, 3),
-        energie_pointe_mwh: round(energieJour * 0.2, 3),
-        energie_nuit_mwh: round(energieJour * 0.25, 3),
-        puissance_max_mw: puissanceAt(13),
-        heure_puissance_max: '13:00',
-        nature_puissance_max: 'BASE',
-      },
-    });
-
-    // Manœuvres (1 à 3 par jour)
-    const nbManoeuvres = rint(1, 3);
-    for (let i = 0; i < nbManoeuvres; i++) {
-      const h = rint(0, 23);
-      await prisma.manouvre.create({
+      // Compteurs journaliers — énergie cumulée croissante jour après jour, par turbine
+      const energieJour = round(puissanceT(13) * 20, 1);
+      const e00 = turbine.energieCumulee;
+      const e24 = e00 + energieJour;
+      turbine.energieCumulee = e24;
+      const offset = DAYS_BACK - daysAgo;
+      await prisma.compteursJournaliers.create({
         data: {
           journee_id: journee.id,
           turbine_id: T,
-          poste_id: posteForHour(h),
-          saisi_par: cq.id,
-          heure_manouvre: dateAt(daysAgo, h, rint(0, 59)),
-          description: pick(PHRASES_MANOEUVRE),
-          type_manouvre: 'exploitation',
+          energie_active_00h: round(e00, 3),
+          energie_active_24h: round(e24, 3),
+          auxiliaires_00h: round(e00 * 0.026, 3),
+          auxiliaires_24h: round(e24 * 0.026, 3),
+          gaz_00h_nm3: round(e00 * 2.13, 2),
+          gaz_24h_nm3: round(e24 * 2.13, 2),
+          h_flamme_00h: round(45000 + offset * 23, 1),
+          h_flamme_24h: round(45000 + offset * 23 + 24, 1),
+          dem_total_00h: 800 + offset,
+          dem_total_24h: 800 + offset + 1,
+          energie_jour_mwh: round(energieJour * 0.55, 3),
+          energie_pointe_mwh: round(energieJour * 0.2, 3),
+          energie_nuit_mwh: round(energieJour * 0.25, 3),
+          puissance_max_mw: puissanceT(13),
+          heure_puissance_max: '13:00',
+          nature_puissance_max: 'BASE',
         },
       });
+
+      // Manœuvres (0 à 2 par turbine et par jour)
+      const nbManoeuvres = rint(0, 2);
+      for (let i = 0; i < nbManoeuvres; i++) {
+        const h = rint(0, 23);
+        await prisma.manouvre.create({
+          data: {
+            journee_id: journee.id,
+            turbine_id: T,
+            poste_id: posteForHour(h),
+            saisi_par: cq.id,
+            heure_manouvre: dateAt(daysAgo, h, rint(0, 59)),
+            description: pick(PHRASES_MANOEUVRE),
+            type_manouvre: 'exploitation',
+          },
+        });
+      }
     }
 
-    // Alarmes (0 à 2 par jour, ~1 jour sur 3)
+    // Alarmes (1 à 2, environ 1 jour sur 3)
     if (daysAgo % 3 === 0) {
       const nbAlarmes = rint(1, 2);
       for (let i = 0; i < nbAlarmes; i++) {
@@ -326,7 +488,7 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
       await prisma.ordreTravaux.create({
         data: {
           journee_id: journee.id,
-          numero_ot: `OT-26-${String(1000 - daysAgo).padStart(4, '0')}`,
+          numero_ot: `OT-${prefixe}-${String(1000 - daysAgo).padStart(4, '0')}`,
           kks_equipement: `10M${pick(['BA', 'KA', 'BL'])}${rint(10, 40)}AA${rint(100, 999)}`,
           description: pick([
             'Contrôle vibratoire approfondi palier + graissage',
@@ -347,7 +509,7 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
       await prisma.demandeService.create({
         data: {
           journee_id: journee.id,
-          numero_ds: `DS-26-${String(100 - Math.floor(daysAgo / 11)).padStart(4, '0')}`,
+          numero_ds: `DS-${prefixe}-${String(100 - Math.floor(daysAgo / 11)).padStart(4, '0')}`,
           urgence: rint(1, 3),
           description: pick([
             "Intervention électricité — vérification armoire d'excitation",
@@ -358,7 +520,14 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
       });
     }
   }
+  return journeeIds;
+}
 
+/** Défauts, essais et consignes d'une centrale. */
+async function genererDonneesCentrale(
+  C: string, journeeIds: { id: string; daysAgo: number }[], equipe: Equipe, chefExploitationId: string,
+): Promise<void> {
+  const { chefsQuart } = equipe;
   // Matériels défectueux (indépendants des journées)
   await prisma.materielDefectueux.createMany({
     data: ([
@@ -484,122 +653,10 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
         centrale_id: C,
         texte: c.texte,
         terminee: c.terminee,
-        cree_par: chefExploitation.id,
+        cree_par: chefExploitationId,
         date: dateAt(c.daysAgo, 8),
       },
     });
   }
   console.log(`Consignes : ${consignesData.length} créées.`);
-
-  // ── Réclamations & Assistance MD Center ──
-  const reclamationsData: {
-    titre: string; description: string; daysAgo: number; cloturee: boolean;
-    echanges: { md: boolean; texte: string }[]; motifCloture?: string;
-  }[] = [
-    {
-      titre: 'Vanne de régulation gaz bloquée en position intermédiaire',
-      description: "La vanne de régulation sur le skid gaz ne répond plus correctement aux consignes — position figée observée depuis le dernier relevé. Besoin d'une assistance pour diagnostic à distance avant intervention sur site.",
-      daysAgo: 9,
-      cloturee: true,
-      echanges: [
-        { md: true, texte: "Pouvez-vous vérifier l'alimentation pneumatique de l'actionneur et nous envoyer la courbe de position sur les dernières 24h ?" },
-        { md: false, texte: "Alimentation pneumatique nominale. Courbe transmise par ailleurs — la vanne décroche vers 40% d'ouverture." },
-        { md: true, texte: "Ça ressemble à un positionneur défaillant. Programmez un remplacement, pas de risque immédiat si vous restez en dessous de 60% de charge." },
-      ],
-      motifCloture: 'Positionneur remplacé, vanne re-testée et fonctionnelle.',
-    },
-    {
-      titre: 'Dérive capteur de niveau réservoir expansion',
-      description: 'Le capteur de niveau indique une valeur incohérente avec le contrôle visuel. Demande de validation avant de lancer un appoint.',
-      daysAgo: 5,
-      cloturee: false,
-      echanges: [
-        { md: true, texte: 'Merci de nous envoyer la référence exacte du capteur, on vérifie si un recalibrage à distance est possible.' },
-        { md: false, texte: 'Référence envoyée par e-mail. En attente de votre retour avant de toucher au réglage.' },
-      ],
-    },
-    {
-      titre: 'Demande de retour sur plan de maintenance préventive T4',
-      description: 'Avant de valider le planning du prochain trimestre, nous aimerions un avis MD Center sur les priorités compte tenu des heures de fonctionnement actuelles.',
-      daysAgo: 15,
-      cloturee: true,
-      echanges: [
-        { md: true, texte: 'Plan reçu. Priorisez le contrôle vibratoire palier 3 et le remplacement filtre gaz — le reste peut glisser sans risque.' },
-        { md: false, texte: 'Bien reçu, plan ajusté en conséquence. Merci.' },
-      ],
-      motifCloture: 'Plan de maintenance validé avec les ajustements proposés.',
-    },
-    {
-      titre: 'Échauffement anormal transformateur principal',
-      description: "Température enroulement en hausse constante sur les derniers relevés, sans cause identifiée côté charge. Besoin d'un avis rapide.",
-      daysAgo: 2,
-      cloturee: false,
-      echanges: [
-        { md: true, texte: 'Surveillez toutes les heures et envoyez les valeurs. Vérifiez aussi le fonctionnement des ventilateurs de refroidissement.' },
-        { md: false, texte: 'Ventilateurs OK. Température stable depuis 3h, on continue la surveillance rapprochée.' },
-        { md: true, texte: "Bien. Si ça dépasse le seuil d'alarme, déclenchez la procédure de délestage préventif sans attendre notre retour." },
-      ],
-    },
-    {
-      titre: 'Bruit anormal ventilateur auxiliaire n°1',
-      description: "Bruit inhabituel au démarrage, intermittent. Pas d'impact mesuré sur les paramètres pour l'instant.",
-      daysAgo: 30,
-      cloturee: true,
-      echanges: [
-        { md: true, texte: 'Pouvez-vous enregistrer un court extrait audio et le joindre ici ?' },
-        { md: false, texte: 'Fait — ça semble venir du roulement. On programme un contrôle.' },
-      ],
-      motifCloture: 'Roulement contrôlé et graissé, bruit disparu.',
-    },
-  ];
-
-  for (const r of reclamationsData) {
-    const reclamation = await prisma.reclamation.create({
-      data: {
-        titre: r.titre,
-        description: r.description,
-        demandeur_id: chefExploitation.id,
-        statut: r.cloturee ? 'cloturee' : r.echanges.length > 0 ? 'en_cours' : 'ouverte',
-        cree_le: dateAt(r.daysAgo, 9),
-        modifie_le: dateAt(Math.max(r.daysAgo - 1, 0), 9),
-        ...(r.cloturee && {
-          cloture_par: pick([chefExploitation.id, mdAssistant.id]),
-          cloture_le: dateAt(Math.max(r.daysAgo - 2, 0), 16),
-          motif_cloture: r.motifCloture,
-        }),
-      },
-    });
-    let h = 10;
-    for (const e of r.echanges) {
-      await prisma.reclamationCommentaire.create({
-        data: {
-          reclamation_id: reclamation.id,
-          auteur_id: e.md ? mdAssistant.id : chefExploitation.id,
-          contenu: e.texte,
-          cree_le: dateAt(Math.max(r.daysAgo - 1, 0), (h += 2)),
-        },
-      });
-    }
-  }
-  console.log(`Réclamations : ${reclamationsData.length} créées avec fils de discussion.`);
-
-  // ── Messagerie interne ──
-  const messagesData: { from: string; to: string; daysAgo: number; hour: number; texte: string }[] = [
-    { from: chefExploitation.id, to: chefMaintenance.id, daysAgo: 4, hour: 9, texte: 'Bonjour, où en est le remplacement du positionneur sur la vanne gaz ?' },
-    { from: chefMaintenance.id, to: chefExploitation.id, daysAgo: 4, hour: 9, texte: 'Pièce reçue ce matin, intervention prévue demain en poste du matin.' },
-    { from: chefExploitation.id, to: chefMaintenance.id, daysAgo: 4, hour: 10, texte: 'Parfait, merci pour le retour rapide.' },
-    { from: chefCentrale.id, to: chefExploitation.id, daysAgo: 2, hour: 15, texte: 'Peux-tu me faire un point rapide sur la charge de la semaine avant le comité ?' },
-    { from: chefExploitation.id, to: chefCentrale.id, daysAgo: 2, hour: 15, texte: "Oui, je t'envoie ça en fin de journée avec les chiffres des compteurs." },
-    { from: chefsQuart[0].id, to: chefsBloc[0].id, daysAgo: 1, hour: 6, texte: 'RAS pour la relève, rien à signaler de la nuit.' },
-    { from: chefsBloc[0].id, to: chefsQuart[0].id, daysAgo: 1, hour: 6, texte: 'Bien reçu, bonne journée.' },
-  ];
-  for (const m of messagesData) {
-    await prisma.message.create({
-      data: { expediteur_id: m.from, destinataire_id: m.to, contenu: m.texte, cree_le: dateAt(m.daysAgo, m.hour), lu: m.daysAgo > 0 },
-    });
-  }
-  console.log(`Messagerie : ${messagesData.length} messages créés.`);
-
-  console.log(`\nDonnées de démonstration générées avec succès (${DAYS_BACK + 1} jours, du ${dayDate(DAYS_BACK).toISOString().slice(0, 10)} à aujourd'hui).`);
 }
-

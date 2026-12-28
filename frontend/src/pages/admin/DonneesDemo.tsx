@@ -58,7 +58,7 @@ export default function DonneesDemo() {
             </div>
             <div>
               <p className="text-white font-semibold">Générer des données de démonstration</p>
-              <p className="text-xs text-slate-400">Environ 60 jours : relevés, manœuvres, alarmes, essais, consignes, réclamations, messages.</p>
+              <p className="text-xs text-slate-400">Environ 60 jours pour chaque centrale active et chacune de ses turbines : relevés, compteurs, manœuvres, alarmes, essais, consignes, réclamations, messages.</p>
             </div>
           </div>
 
@@ -95,7 +95,7 @@ export default function DonneesDemo() {
         <div className="space-y-4">
           <p className="text-sm text-slate-300">
             Toutes les données d'exploitation actuelles seront définitivement supprimées, puis remplacées par environ
-            60 jours de données fictives. Cette action est irréversible.
+            60 jours de données fictives pour toutes les centrales et turbines actives. Cette action est irréversible.
           </p>
           <div className="flex justify-end gap-2">
             <button
