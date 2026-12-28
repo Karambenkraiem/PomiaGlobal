@@ -121,12 +121,14 @@ jobs:
           port: ${{ secrets.VPS_SSH_PORT || 22 }}
           script: |
             set -e
-            APP_DIR="${{ secrets.VPS_PROJECT_PATH }}"
-            REPO_URL="https://github.com/Karambenkraiem/PomiaGlobal.git"
+            # Espaces / retours à la ligne éventuels du secret ignorés.
+            APP_DIR="$(printf '%s' "${{ secrets.VPS_PROJECT_PATH }}" | tr -d '[:space:]')"
 
-            # Premier déploiement : cloner le dépôt s'il n'existe pas encore.
+            # Le dépôt doit avoir été cloné à la main sur le VPS (avec son .env) :
+            # on ne crée jamais de dossier automatiquement.
             if [ ! -d "$APP_DIR/.git" ]; then
-              git clone "$REPO_URL" "$APP_DIR"
+              echo "ERREUR : aucun dépôt git dans VPS_PROJECT_PATH ($APP_DIR). Attendu : /opt/PomiaGlobal (sensible à la casse)." >&2
+              exit 1
             fi
             cd "$APP_DIR"
 
