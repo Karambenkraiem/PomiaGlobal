@@ -74,7 +74,7 @@ export default function ReclamationDetail() {
     <div>
       <PageHeader
         title={detail?.titre || 'Réclamation'}
-        subtitle={detail ? `Par ${detail.demandeur?.prenom} ${detail.demandeur?.nom} · ${format(new Date(detail.cree_le), 'dd/MM/yyyy HH:mm')}` : undefined}
+        subtitle={detail ? `${detail.centrale ? `${detail.centrale.nom}${detail.turbine ? ' — ' + detail.turbine.nom : ''} · ` : ''}Par ${detail.demandeur?.prenom} ${detail.demandeur?.nom} · ${format(new Date(detail.cree_le), 'dd/MM/yyyy HH:mm')}` : undefined}
         actions={
           <div className="flex items-center gap-3">
             <button

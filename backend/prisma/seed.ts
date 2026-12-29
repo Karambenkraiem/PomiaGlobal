@@ -60,8 +60,8 @@ async function main() {
 
   const hash = await bcrypt.hash(DEFAULT_PASSWORD, 10);
   for (const u of UTILISATEURS) {
-    // L'administrateur n'a pas de centrale : il gère tout le parc.
-    const centrale_id = u.role === 'admin' ? null : goulette.id;
+    // L'administrateur et le MD Center n'ont pas de centrale : ils couvrent tout le parc.
+    const centrale_id = ['admin', 'md_center_assistant'].includes(u.role) ? null : goulette.id;
     await prisma.utilisateur.upsert({
       where: { matricule: u.matricule },
       update: { nom: u.nom, prenom: u.prenom, role: u.role as any, mot_de_passe_hash: hash, modifie_le: new Date() },
@@ -70,9 +70,10 @@ async function main() {
   }
   // Rattache à La Goulette les personas encore sans centrale (sans toucher un choix fait par l'administrateur).
   await prisma.utilisateur.updateMany({
-    where: { matricule: { in: UTILISATEURS.filter((u) => u.role !== 'admin').map((u) => u.matricule) }, centrale_id: null },
+    where: { matricule: { in: UTILISATEURS.filter((u) => !['admin', 'md_center_assistant'].includes(u.role)).map((u) => u.matricule) }, centrale_id: null },
     data: { centrale_id: goulette.id },
   });
+  await prisma.utilisateur.updateMany({ where: { role: 'md_center_assistant' }, data: { centrale_id: null } });
   console.log(`Utilisateurs: ${UTILISATEURS.length} créés/mis à jour. Mot de passe réinitialisé à: ${DEFAULT_PASSWORD}`);
 
   // Compte invité à accès rapide — toujours disponible, matricule/mot de passe fixes (00000/00000).

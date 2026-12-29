@@ -2,8 +2,15 @@ import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import prisma from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
+import { viewCentraleId, viewTurbineId, resolveTurbine, assertWrite, sendError, HttpError } from '../lib/scope';
 
 const router = Router();
+/**
+ * Réclamations rattachées à une centrale et à une turbine. La liste suit la centrale
+ * et la turbine choisies dans le sélecteur : le MD Center (sans centrale) parcourt
+ * ainsi le parc turbine par turbine. Un agent de centrale ne crée de réclamation que
+ * dans sa centrale ; le MD Center et l'administrateur, partout.
+ */
 const CREATE_ROLES = ['chef_exploitation', 'chef_maintenance', 'chef_centrale', 'md_center_assistant', 'admin'];
 
 const upload = multer({
@@ -51,6 +58,10 @@ const RECLAMATION_SELECT = {
   piece_jointe_type: true,
   cree_le: true,
   modifie_le: true,
+  centrale_id: true,
+  turbine_id: true,
+  centrale: { select: { nom: true, code: true } },
+  turbine: { select: { nom: true, code: true } },
   demandeur: { select: { nom: true, prenom: true, role: true } },
   clotureur: { select: { nom: true, prenom: true } },
 };
@@ -66,9 +77,12 @@ const COMMENTAIRE_SELECT = {
   auteur: { select: { id: true, nom: true, prenom: true, role: true } },
 };
 
-router.get('/', notGuest, async (_req, res) => {
+router.get('/', notGuest, async (req, res) => {
   try {
+    const centraleId = await viewCentraleId(req);
+    const turbineId = viewTurbineId(req);
     const reclamations = await prisma.reclamation.findMany({
+      where: { centrale_id: centraleId ?? undefined, ...(turbineId && { turbine_id: turbineId }) },
       select: { ...RECLAMATION_SELECT, _count: { select: { commentaires: true } } },
       orderBy: { cree_le: 'desc' },
     });
@@ -130,9 +144,15 @@ router.post('/', requireRole(...CREATE_ROLES), uploadFichier, async (req, res) =
     if (!titre?.trim() || !description?.trim()) {
       return res.status(400).json({ error: 'Titre et description requis' });
     }
+    const centraleId = await viewCentraleId(req);
+    if (!centraleId) throw new HttpError(400, 'Choisissez une centrale.');
+    if (!['md_center_assistant', 'admin'].includes(req.user!.role)) assertWrite(req, centraleId);
+    const turbineId = await resolveTurbine(req, centraleId, req.body.turbine_id);
     const fichier = req.file;
     const reclamation = await prisma.reclamation.create({
       data: {
+        centrale_id: centraleId,
+        turbine_id: turbineId,
         titre: titre.trim(),
         description: description.trim(),
         demandeur_id: req.user!.userId,
@@ -145,8 +165,8 @@ router.post('/', requireRole(...CREATE_ROLES), uploadFichier, async (req, res) =
       select: RECLAMATION_SELECT,
     });
     res.status(201).json(reclamation);
-  } catch {
-    res.status(500).json({ error: 'Erreur serveur' });
+  } catch (err) {
+    sendError(res, err);
   }
 });
 

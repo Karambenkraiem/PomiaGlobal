@@ -229,35 +229,48 @@ export async function genererDonneesDemo({ remplacer = false } = {}): Promise<vo
     },
   ];
 
-  for (const r of reclamationsData) {
-    const reclamation = await prisma.reclamation.create({
-      data: {
-        titre: r.titre,
-        description: r.description,
-        demandeur_id: chefExploitation.id,
-        statut: r.cloturee ? 'cloturee' : r.echanges.length > 0 ? 'en_cours' : 'ouverte',
-        cree_le: dateAt(r.daysAgo, 9),
-        modifie_le: dateAt(Math.max(r.daysAgo - 1, 0), 9),
-        ...(r.cloturee && {
-          cloture_par: pick([chefExploitation.id, mdAssistant.id]),
-          cloture_le: dateAt(Math.max(r.daysAgo - 2, 0), 16),
-          motif_cloture: r.motifCloture,
-        }),
-      },
-    });
-    let h = 10;
-    for (const e of r.echanges) {
-      await prisma.reclamationCommentaire.create({
-        data: {
-          reclamation_id: reclamation.id,
-          auteur_id: e.md ? mdAssistant.id : chefExploitation.id,
-          contenu: e.texte,
-          cree_le: dateAt(Math.max(r.daysAgo - 1, 0), (h += 2)),
-        },
-      });
+  // Réclamations par centrale et par turbine (le MD Center les parcourt turbine par turbine).
+  let nbReclamations = 0;
+  for (const centrale of avecTurbines) {
+    const demandeur = users.find((u) => u.centrale_id === centrale.id && u.role === 'chef_exploitation') ?? chefExploitation;
+    for (const [ti, turbine] of centrale.turbines.entries()) {
+      const nb = 2 + ((ti + centrale.nom.length) % 2); // 2 ou 3 par turbine
+      for (let k = 0; k < nb; k++) {
+        const r = reclamationsData[(ti * 2 + k + centrale.nom.length) % reclamationsData.length];
+        const jours = r.daysAgo + ((ti + k) % 3);
+        const reclamation = await prisma.reclamation.create({
+          data: {
+            centrale_id: centrale.id,
+            turbine_id: turbine.id,
+            titre: r.titre,
+            description: r.description,
+            demandeur_id: demandeur.id,
+            statut: r.cloturee ? 'cloturee' : r.echanges.length > 0 ? 'en_cours' : 'ouverte',
+            cree_le: dateAt(jours, 9),
+            modifie_le: dateAt(Math.max(jours - 1, 0), 9),
+            ...(r.cloturee && {
+              cloture_par: pick([demandeur.id, mdAssistant.id]),
+              cloture_le: dateAt(Math.max(jours - 2, 0), 16),
+              motif_cloture: r.motifCloture,
+            }),
+          },
+        });
+        let h = 10;
+        for (const e of r.echanges) {
+          await prisma.reclamationCommentaire.create({
+            data: {
+              reclamation_id: reclamation.id,
+              auteur_id: e.md ? mdAssistant.id : demandeur.id,
+              contenu: e.texte,
+              cree_le: dateAt(Math.max(jours - 1, 0), (h += 2)),
+            },
+          });
+        }
+        nbReclamations++;
+      }
     }
   }
-  console.log(`Réclamations : ${reclamationsData.length} créées avec fils de discussion.`);
+  console.log(`Réclamations : ${nbReclamations} créées avec fils de discussion.`);
 
   // ── Messagerie interne ──
   const messagesData: { from: string; to: string; daysAgo: number; hour: number; texte: string }[] = [

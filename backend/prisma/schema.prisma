@@ -160,6 +160,7 @@ model Centrale {
   essais       EssaiConfig[]
   consignes    Consigne[]
   parametres   ParametreReleve[]
+  reclamations Reclamation[]
 
   @@map("centrales")
 }
@@ -180,6 +181,7 @@ model Turbine {
   compteurs    CompteursJournaliers[]
   manouvres    Manouvre[]
   exclusions   ParametreTurbineExclusion[]
+  reclamations Reclamation[]
 
   @@unique([centrale_id, code])
   @@unique([centrale_id, nom])
@@ -892,6 +894,8 @@ model Reclamation {
   description       String            @db.Text
   statut            StatutReclamation @default(ouverte)
   demandeur_id      String            @db.Uuid
+  centrale_id       String?           @db.Uuid
+  turbine_id        String?           @db.Uuid
   cloture_par       String?           @db.Uuid
   cloture_le        DateTime?         @db.Timestamptz(6)
   motif_cloture     String?           @db.Text
@@ -904,7 +908,10 @@ model Reclamation {
   demandeur    Utilisateur              @relation("ReclamationDemandeur", fields: [demandeur_id], references: [id])
   clotureur    Utilisateur?             @relation("ReclamationCloture", fields: [cloture_par], references: [id])
   commentaires ReclamationCommentaire[]
+  centrale     Centrale?                @relation(fields: [centrale_id], references: [id])
+  turbine      Turbine?                 @relation(fields: [turbine_id], references: [id])
 
+  @@index([centrale_id, turbine_id])
   @@map("reclamations")
 }
 

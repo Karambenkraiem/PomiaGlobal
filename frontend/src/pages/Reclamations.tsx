@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { reclamationsApi } from '../lib/api';
 import { useAuth } from '../contexts/AuthContext';
+import { useCentrale } from '../contexts/CentraleContext';
 import PageHeader from '../components/PageHeader';
 import Modal from '../components/Modal';
 import { useToast, ToastContainer } from '../components/Toast';
@@ -15,7 +16,11 @@ const CREATE_ROLES = ['chef_exploitation', 'chef_maintenance', 'chef_centrale', 
 
 export default function Reclamations() {
   const { user } = useAuth();
-  const canCreate = CREATE_ROLES.includes(user?.role ?? '');
+  const { centrale, turbine, canEdit } = useCentrale();
+  // Agent de centrale : uniquement dans la sienne. MD Center et administrateur : partout.
+  const canCreate = CREATE_ROLES.includes(user?.role ?? '')
+    && (canEdit || user?.role === 'md_center_assistant' || user?.role === 'admin');
+  const site = [centrale?.nom, turbine?.nom].filter(Boolean).join(' — ');
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { toasts, show: showToast, dismiss } = useToast();
@@ -74,7 +79,7 @@ export default function Reclamations() {
     <div>
       <PageHeader
         title="Réclamations & Assistance"
-        subtitle="Signaler un défaut et demander l'assistance du MD Center"
+        subtitle={site ? `${site} · réclamations de cette turbine (changez de centrale ou de turbine avec le sélecteur du haut)` : "Signaler un défaut et demander l'assistance du MD Center"}
         actions={
           <div className="flex items-center gap-2">
             <div className="relative">
@@ -140,6 +145,7 @@ export default function Reclamations() {
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Nouvelle réclamation">
         <div className="space-y-3">
+          {site && <p className="text-xs text-slate-400">Rattachée à <span className="text-amber-400">{site}</span></p>}
           <div>
             <label className="block text-xs text-slate-400 mb-1">Titre</label>
             <input

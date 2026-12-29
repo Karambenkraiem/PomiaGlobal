@@ -9,6 +9,9 @@ const userSelect = {
 };
 
 /** null = aucune centrale (tout le parc en lecture). Seul l'administrateur peut en être dépourvu pour écrire partout. */
+/** Rôles sans centrale : ils couvrent tout le parc. */
+const ROLES_PARC = ['admin', 'md_center_assistant'];
+
 async function parseCentrale(v: unknown): Promise<string | null | undefined> {
   if (v === undefined) return undefined;
   if (v === null || v === '') return null;
@@ -42,7 +45,7 @@ router.post('/', requireRole('admin'), async (req, res) => {
     const centrale_id = await parseCentrale(req.body.centrale_id);
     const hash = await bcrypt.hash(password, 10);
     const user = await prisma.utilisateur.create({
-      data: { nom, prenom, matricule, role, mot_de_passe_hash: hash, centrale_id: centrale_id ?? null },
+      data: { nom, prenom, matricule, role, mot_de_passe_hash: hash, centrale_id: ROLES_PARC.includes(role) ? null : centrale_id ?? null },
       select: userSelect,
     });
     res.status(201).json(user);
@@ -59,6 +62,7 @@ router.put('/:id', requireRole('admin'), async (req, res) => {
     const data: any = { nom, prenom, role, actif, modifie_le: new Date() };
     const centrale_id = await parseCentrale(req.body.centrale_id);
     if (centrale_id !== undefined) data.centrale_id = centrale_id;
+    if (ROLES_PARC.includes(role)) data.centrale_id = null;
     if (password) data.mot_de_passe_hash = await bcrypt.hash(password, 10);
     const user = await prisma.utilisateur.update({
       where: { id: req.params.id },

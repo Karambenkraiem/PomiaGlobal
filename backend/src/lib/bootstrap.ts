@@ -37,9 +37,12 @@ export async function bootstrapCentrales(): Promise<void> {
     prisma.relevesChefBloc.updateMany({ where: { turbine_id: null }, data: t }),
     prisma.relevesOperateur.updateMany({ where: { turbine_id: null }, data: t }),
     prisma.compteursJournaliers.updateMany({ where: { turbine_id: null }, data: t }),
+    prisma.reclamation.updateMany({ where: { centrale_id: null }, data: { ...c, ...t } }),
+    // Le MD Center couvre tout le parc : jamais rattaché à une centrale.
+    prisma.utilisateur.updateMany({ where: { role: 'md_center_assistant', centrale_id: { not: null } }, data: { centrale_id: null } }),
     ...(premiereMigration
       ? [
-          prisma.utilisateur.updateMany({ where: { centrale_id: null, role: { notIn: ['admin', 'guest'] } }, data: c }),
+          prisma.utilisateur.updateMany({ where: { centrale_id: null, role: { notIn: ['admin', 'guest', 'md_center_assistant'] } }, data: c }),
           prisma.manouvre.updateMany({ where: { turbine_id: null }, data: t }),
         ]
       : []),

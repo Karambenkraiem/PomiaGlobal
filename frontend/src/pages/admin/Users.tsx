@@ -205,6 +205,9 @@ export default function Users() {
               {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
             </select>
           </div>
+          {form.role === 'md_center_assistant' ? (
+            <p className="text-xs text-slate-500">MD Center : aucune centrale — il consulte tout le parc et intervient sur les réclamations de chaque centrale et turbine.</p>
+          ) : (
           <div>
             <label className="block text-sm text-slate-400 mb-1">Centrale de rattachement</label>
             <select value={form.centrale_id ?? ''} onChange={(e) => setForm({ ...form, centrale_id: e.target.value })}
@@ -216,6 +219,7 @@ export default function Users() {
               L'agent consulte toutes les centrales, mais ne saisit et ne modifie que dans la sienne.
             </p>
           </div>
+          )}
           <div>
             <label className="block text-sm text-slate-400 mb-1">{editUser ? 'Nouveau mot de passe (laisser vide pour ne pas changer)' : 'Mot de passe *'}</label>
             <input type="password" value={form.password || ''} onChange={(e) => setForm({ ...form, password: e.target.value })}

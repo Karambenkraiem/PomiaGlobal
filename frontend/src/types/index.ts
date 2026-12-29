@@ -328,6 +328,10 @@ export interface Reclamation {
   description: string;
   statut: StatutReclamation;
   demandeur_id: string;
+  centrale_id?: string | null;
+  turbine_id?: string | null;
+  centrale?: { nom: string; code: string } | null;
+  turbine?: { nom: string; code: string } | null;
   cloture_par?: string | null;
   cloture_le?: string | null;
   motif_cloture?: string | null;
