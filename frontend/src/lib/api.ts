@@ -55,6 +55,12 @@ export const centralesApi = {
   updateTurbine: (id: string, data: any) => api.put(`/centrales/turbines/${id}`, data).then((r) => r.data),
 };
 
+// Réglages généraux de l'instance (nom de la société)
+export const reglagesApi = {
+  get: () => api.get('/reglages').then((r) => r.data),
+  update: (data: { nom_societe: string }) => api.put('/reglages', data).then((r) => r.data),
+};
+
 // Catalogue des paramètres de relevé
 export const parametresApi = {
   list: (formulaire?: 'bloc' | 'operateur', tous = false, centraleId?: string) =>

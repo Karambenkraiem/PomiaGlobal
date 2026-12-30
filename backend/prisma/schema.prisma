@@ -141,7 +141,16 @@ enum StatutDefaut {
   @@map("statut_defaut")
 }
 
-// ── Parc STEG : centrales et turbines ──
+// ── Réglages généraux de l'instance (clé / valeur), ex. nom de la société ──
+model Reglage {
+  cle        String   @id @db.VarChar(50)
+  valeur     String   @db.Text
+  modifie_le DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@map("reglages")
+}
+
+// ── Parc de production : centrales et turbines ──
 // Chaque utilisateur appartient à une centrale : il consulte toutes les centrales
 // mais ne saisit / modifie que dans la sienne (l'administrateur, sans centrale,
 // a la main sur tout le parc).

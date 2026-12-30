@@ -11,6 +11,7 @@ import DateInput from '../components/DateInput';
 import { rapportApi } from '../lib/api';
 import { useSelectedDate } from '../contexts/SelectedDateContext';
 import { useCentrale } from '../contexts/CentraleContext';
+import { useNomSociete } from '../lib/societe';
 import {
   TRANCHE_LABELS,
   ZONE_LABELS, STATUT_JOURNEE_LABELS,
@@ -143,6 +144,7 @@ function SectionTitle({ icon: Icon, title, count }: { icon: any; title: string; 
 
 export default function Rapport() {
   const { centrale, turbine, turbines } = useCentrale();
+  const nomSociete = useNomSociete();
   const siteLabel = [centrale?.nom, turbines.length > 1 ? turbine?.nom : null].filter(Boolean).join(' — ');
   const { selectedDate, setSelectedDate } = useSelectedDate();
 
@@ -184,7 +186,7 @@ export default function Rapport() {
         {/* En-tête imprimable uniquement */}
         <div className="hidden print:flex items-center justify-between border-b border-slate-700 pb-3 mb-2">
           <div>
-            <p className="text-xs text-slate-500 uppercase tracking-widest">STEG — {siteLabel || 'Centrale'}</p>
+            <p className="text-xs text-slate-500 uppercase tracking-widest">{nomSociete ? `${nomSociete} — ` : ''}{siteLabel || 'Centrale'}</p>
             <p className="text-lg font-bold text-white">RAPPORT JOURNALIER D'EXPLOITATION</p>
           </div>
           <p className="text-sm font-semibold text-amber-400 capitalize">{dateLabel}</p>

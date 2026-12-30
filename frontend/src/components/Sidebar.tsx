@@ -11,6 +11,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { essaisApi } from '../lib/api';
+import { useNomSociete } from '../lib/societe';
 import type { EssaiConfig } from '../types';
 
 type NavItem = { to: string; icon: any; label: string; roles?: string[] };
@@ -49,6 +50,7 @@ const ESSAI_ROLES = ['operateur', 'chef_bloc', 'chef_quart', 'chef_exploitation'
 export default function Sidebar({ onClose }: { onClose?: () => void }) {
   const { user, logout } = useAuth();
   const { theme, toggle } = useTheme();
+  const nomSociete = useNomSociete();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === '1');
   const [essaisOpen, setEssaisOpen] = useState(false);
 
@@ -68,11 +70,11 @@ export default function Sidebar({ onClose }: { onClose?: () => void }) {
       {/* Logo */}
       <div className="px-4 py-5 border-b border-slate-700 flex items-center justify-between">
         <div className="flex items-center gap-2 min-w-0">
-          <img src="/logo.png" alt="POMIA Logo" className="w-10 h-10 object-contain flex-shrink-0" />
+          <img src="/logo.png" alt="PomiaGlobal" className="w-10 h-10 object-contain flex-shrink-0" />
           {!collapsed && (
             <div className="min-w-0">
               <p className="text-white font-bold text-sm leading-tight truncate">PomiaGlobal</p>
-              <p className="text-slate-400 text-xs truncate">Parc de production STEG</p>
+              <p className="text-slate-400 text-xs truncate" title={nomSociete || undefined}>{nomSociete ? `Parc de production ${nomSociete}` : 'Parc de production'}</p>
             </div>
           )}
         </div>

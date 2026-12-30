@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Pencil, Check, X, Building2, Cog, Power, ArrowUp, ArrowDown } from 'lucide-react';
+import { Plus, Pencil, Check, X, Building2, Cog, Power, ArrowUp, ArrowDown, Briefcase } from 'lucide-react';
 import PageHeader from '../../components/PageHeader';
 import Modal from '../../components/Modal';
-import { centralesApi } from '../../lib/api';
+import { centralesApi, reglagesApi } from '../../lib/api';
+import type { Reglages } from '../../lib/societe';
 import type { Centrale, Turbine } from '../../types';
 
 const inputCls =
@@ -14,7 +15,58 @@ type Edition =
   | { kind: 'turbine'; centraleId: string; turbine?: Turbine };
 
 /**
- * Parc STEG : centrales et turbines. Aucune suppression — une centrale ou une
+ * Nom de la société exploitante : affiché dans le menu latéral et en en-tête
+ * du rapport imprimé. Vide = libellés neutres (« Parc de production »).
+ */
+function CarteSociete() {
+  const qc = useQueryClient();
+  const { data } = useQuery<Reglages>({ queryKey: ['reglages'], queryFn: reglagesApi.get });
+  const [nom, setNom] = useState<string | null>(null);
+  const valeur = nom ?? data?.nom_societe ?? '';
+  const modifie = nom !== null && nom.trim() !== (data?.nom_societe ?? '');
+
+  const saveMut = useMutation({
+    mutationFn: () => reglagesApi.update({ nom_societe: valeur }),
+    onSuccess: (r: Reglages) => { qc.setQueryData(['reglages'], r); setNom(null); },
+  });
+
+  return (
+    <div className="bg-slate-900 border border-slate-700 rounded-lg px-4 py-3">
+      <div className="flex items-center gap-2 mb-2">
+        <Briefcase size={16} className="text-amber-400" />
+        <span className="text-white font-medium">Société exploitante</span>
+      </div>
+      <div className="flex flex-col sm:flex-row gap-2">
+        <input
+          className={inputCls}
+          value={valeur}
+          maxLength={80}
+          placeholder="Ex. : Société Nationale d’Électricité"
+          onChange={(e) => setNom(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && modifie) saveMut.mutate(); }}
+        />
+        <button
+          onClick={() => saveMut.mutate()}
+          disabled={!modifie || saveMut.isPending}
+          className="flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-slate-900 font-medium px-3 py-2 rounded-lg text-sm whitespace-nowrap"
+        >
+          <Check size={14} /> Enregistrer
+        </button>
+      </div>
+      <p className="text-xs text-slate-500 mt-2">
+        Affiché dans le menu (« Parc de production … ») et en en-tête du rapport imprimé. Laissez vide pour des libellés neutres.
+      </p>
+      {saveMut.isError && (
+        <p className="text-xs text-red-400 mt-1">
+          {(saveMut.error as any)?.response?.data?.error ?? 'Enregistrement impossible'}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Parc de production : centrales et turbines. Aucune suppression — une centrale ou une
  * turbine désactivée disparaît des listes de saisie mais garde son historique.
  */
 export default function Centrales() {
@@ -91,6 +143,7 @@ export default function Centrales() {
       />
 
       <div className="p-3 sm:p-6 space-y-4">
+        <CarteSociete />
         {isLoading && <p className="text-slate-500 text-sm">Chargement…</p>}
         {!isLoading && centrales.length === 0 && (
           <p className="text-slate-500 text-sm">Aucune centrale. Commencez par en créer une.</p>
